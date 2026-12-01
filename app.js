@@ -1969,23 +1969,20 @@ async function openPersonTree(id) {
   }));
   let rels = (data.relationships || []).filter(r => r.status !== "removed" && people.some(x => x.id === r.person_a_id) && people.some(x => x.id === r.person_b_id))
     .map(r => ({ id: r.id, from: r.person_a_id, to: r.person_b_id, type: r.relationship_type, status: r.status, tree_id: r.tree_id }));
-  /* A claimed person's OWN tree can be empty even though family added links for them in someone else's tree
-     (e.g. her daughter was added in her father's tree). In that case also bring in her direct relatives
-     (parents, spouse, children, siblings) from the tree I already have loaded. */
+  /* A claimed person's OWN tree can be empty (or thin) even though the family added links for them in someone else's
+     tree (e.g. her daughter, her brother, her parents). In that case use the family tree I already have loaded as the
+     source, with HER as the centre: the normal tree rules then show her parents, brother(s) + their wives, husband and
+     children, and the tree icon appears on every relative who has parents of their own recorded. */
   if (!rels.some(r => r.from === p.id || r.to === p.id)) {
     const base = treeViewing ? treeViewing.backup : { people: state.people, relationships: state.relationships };
     const known = new Set(people.map(x => x.id));
-    const near = (base.relationships || []).filter(r => r.status !== "removed" && (r.from === p.id || r.to === p.id));
-    const nearIds = new Set(near.flatMap(r => [r.from, r.to]));
-    nearIds.forEach(pid => {
-      if (known.has(pid)) return;
-      const q = (base.people || []).find(x => x.id === pid);
-      if (q && !(q.details && q.details.deleted)) { people.push({ ...q, me: false, external: true, treeRole: "member" }); known.add(pid); }
+    (base.people || []).forEach(q => {
+      if (known.has(q.id) || (q.details && q.details.deleted)) return;
+      people.push({ ...q, me: false, external: true, treeRole: "member" }); known.add(q.id);
     });
-    // keep links between those people too (e.g. spouse <-> child)
     const seen = new Set(rels.map(r => r.id));
     (base.relationships || []).forEach(r => {
-      if (r.status !== "removed" && known.has(r.from) && known.has(r.to) && nearIds.has(r.from) && nearIds.has(r.to) && !seen.has(r.id)) { rels.push({ ...r }); seen.add(r.id); }
+      if (r.status !== "removed" && known.has(r.from) && known.has(r.to) && !seen.has(r.id)) { rels.push({ ...r }); seen.add(r.id); }
     });
   }
   if (people.length <= 1) { toast(p.name + " ne abhi apni tree mein koi family member add nahi kiya"); return; }
