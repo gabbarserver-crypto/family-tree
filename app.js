@@ -2965,6 +2965,7 @@ async function saveAddRelative() {
 /* ---------------- people ---------------- */
 let peopleQuery = "";
 let peopleOnlyUnlinked = false;
+let peopleOnlyClaimed = false;
 let peopleOnlyAdmins = true;     // opens on the Admins tab (switches to ALL by itself if the tree has no admins)
 let peopleViewInit = false;
 let peopleDupCount = 0;
@@ -2975,7 +2976,9 @@ const PEOPLE_SORTS = {
   "dob-asc": "Oldest first (DOB)",
   "dob-desc": "Youngest first (DOB)",
   "unclaimed": "Unclaimed first",
-  "newest": "Recently added"
+  "status-desc": "Claimed first",
+  "created-desc": "Created: newest first",
+  "created-asc": "Created: oldest first"
 };
 function peopleListHTML() {
   const q = peopleQuery.trim().toLowerCase();
@@ -2983,33 +2986,44 @@ function peopleListHTML() {
   const linked = new Set(); state.relationships.forEach(r => { linked.add(r.from); linked.add(r.to); });
   const isUnlinked = p => !linked.has(p.id);
   const unlinkedTotal = state.people.filter(isUnlinked).length;
+  const isClaimedP = p => p.status !== "unclaimed";
+  const claimedTotal = state.people.filter(isClaimedP).length;
   // Roles (merged from the old Tree Admins page). The owner is only shown as owner to the owner themself.
   const iAmOwner = isTreeOwner();
   const shownRole = p => { const r = personTreeRole(p); return r === "owner" ? (iAmOwner ? "owner" : "member") : r; };
   const isAdminRow = p => { const r = shownRole(p); return r === "owner" || r === "admin"; };
   const adminsTotal = state.people.filter(p => !p.external && isAdminRow(p)).length;
   if (peopleOnlyUnlinked) rows = rows.filter(r => isUnlinked(r.p));
+  if (peopleOnlyClaimed) rows = rows.filter(r => isClaimedP(r.p));
   if (peopleOnlyAdmins) rows = rows.filter(r => !r.p.external && isAdminRow(r.p));
   if (q) rows = rows.filter(({ p, label, kin }) => [p.name, p.id, p.personCode, p.birthPlace, p.currentPlace, label, kin].some(v => (v || "").toString().toLowerCase().includes(q)));
   const byName = (a, b) => (a.p.name || "").localeCompare(b.p.name || "", undefined, { sensitivity: "base" });
   const dob = r => r.p.dob || "";   // ISO strings sort correctly; empty DOB always goes last
   const byDob = dir => (a, b) => (!dob(a) ? 1 : !dob(b) ? -1 : dir * dob(a).localeCompare(dob(b))) || byName(a, b);
+  const created = r => { const t = new Date(r.p.created_at || "").getTime(); return Number.isNaN(t) ? null : t; };   // missing date always goes last
+  const byCreated = dir => (a, b) => (created(a) === null ? (created(b) === null ? 0 : 1) : created(b) === null ? -1 : dir * (created(a) - created(b))) || byName(a, b);
   const sorters = {
     "name-asc": byName,
     "name-desc": (a, b) => byName(b, a),
     "dob-asc": byDob(1),
     "dob-desc": byDob(-1),
     "unclaimed": (a, b) => ((a.p.status === "unclaimed" ? 0 : 1) - (b.p.status === "unclaimed" ? 0 : 1)) || byName(a, b),
-    "newest": (a, b) => (b.p.created_at || "").localeCompare(a.p.created_at || "") || byName(a, b)
+    "status-desc": (a, b) => ((a.p.status === "unclaimed" ? 1 : 0) - (b.p.status === "unclaimed" ? 1 : 0)) || byName(a, b),
+    "created-desc": byCreated(-1),
+    "created-asc": byCreated(1)
   };
   rows.sort(sorters[peopleSort] || byName);
   const chip = (label, on, fn, title) => `<button type="button" class="${on ? "primary" : "ghost"}" style="padding:6px 14px;font-size:13px;min-height:0" onclick="${fn}"${title ? ` title="${title}"` : ""}>${label}</button>`;
-  const chips = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px">${chip(`👑 Admins (${adminsTotal})`, peopleOnlyAdmins, "setPeopleAdmins(true)", "Jo is tree mein add/edit kar sakte hain")}${chip(`ALL (${state.people.length})`, !peopleOnlyUnlinked && !peopleOnlyAdmins, "setPeopleUnlinked(false)")}${chip(`⚠️ Unlinked (${unlinkedTotal})`, peopleOnlyUnlinked, "setPeopleUnlinked(true)", "Jinka kisi se koi rishta link nahi hai")}${peopleDupCount ? chip(`🔀 Duplicates (${peopleDupCount})`, false, "go('merge')", "Same naam + same father (ya mother / spouse / DOB) wale profiles — ek mein jodo") : ""}</div>`;   // only shown when duplicates really exist
-  const count = chips + `<p class="muted" style="font-size:12.5px;margin:0 0 8px">${rows.length === state.people.length ? rows.length + " members" : rows.length + " of " + state.people.length + " members"}</p>`;
+  const chips = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px">${chip(`👑 Admins (${adminsTotal})`, peopleOnlyAdmins, "setPeopleAdmins(true)", "Jo is tree mein add/edit kar sakte hain")}${chip(`ALL (${state.people.length})`, !peopleOnlyUnlinked && !peopleOnlyAdmins && !peopleOnlyClaimed, "setPeopleUnlinked(false)")}${chip(`✅ Claimed (${claimedTotal})`, peopleOnlyClaimed, "setPeopleClaimed(true)", "Jin profiles ko koi real user claim kar chuka hai")}${chip(`⚠️ Unlinked (${unlinkedTotal})`, peopleOnlyUnlinked, "setPeopleUnlinked(true)", "Jinka kisi se koi rishta link nahi hai")}${peopleDupCount ? chip(`🔀 Duplicates (${peopleDupCount})`, false, "go('merge')", "Same naam + same father (ya mother / spouse / DOB) wale profiles — ek mein jodo") : ""}</div>`;   // only shown when duplicates really exist
+  const count = chips + `<p class="muted" style="font-size:12.5px;margin:0 0 8px">${rows.length === state.people.length ? rows.length + " members" : rows.length + " of " + state.people.length + " members"}</p><div class="people-legend"><span><i class="lg lg-admin"></i>Admin</span><span><i class="lg lg-claimed"></i>Claimed</span><span><i class="lg lg-unclaimed"></i>Unclaimed</span></div>`;
   if (!rows.length) return count + `<div class="card"><p class="muted">${peopleOnlyAdmins && !q ? "Abhi koi admin nahi hai. Koi bhi profile claim karne par automatically admin ban jata hai." : peopleOnlyUnlinked && !q ? "Koi unlinked profile nahi hai — sab kisi na kisi se juda hua hai. 🎉" : "Koi match nahi mila. Kuch aur search karke dekhein."}</p></div>`;
-  return count + `<div class="list">${rows.map(({ p, label, kin }) => `<div class="row person-row" style="cursor:pointer" onclick="openProfile('${p.id}')">
+  const th = (label, asc, desc, cls) => { const on = peopleSort === asc || peopleSort === desc; return `<button type="button" class="ph-btn${on ? " on" : ""}" onclick="sortPeopleBy('${asc}','${desc}')" title="${label} se sort karo">${label}<span class="ph-arrow">${peopleSort === asc ? "▲" : peopleSort === desc ? "▼" : "↕"}</span></button>`; };
+  const head = `<div class="person-head"><div class="ph-main">${th("Name", "name-asc", "name-desc")}</div><div class="ph-created">${th("Created", "created-asc", "created-desc")}</div><div class="ph-status">${th("Status", "unclaimed", "status-desc")}</div><div class="ph-actions">Actions</div></div>`;
+  return count + `${head}<div class="list">${rows.map(({ p, label, kin }) => `<div class="row person-row ${!p.external && isAdminRow(p) ? "pr-admin" : isClaimedP(p) ? "pr-claimed" : "pr-unclaimed"}" style="cursor:pointer" onclick="openProfile('${p.id}')">
     <div class="person-main" style="display:flex;gap:12px;align-items:center">${avatarHTML(p)}<div class="person-txt"><strong>${esc(p.name)}</strong>${!p.external && isAdminRow(p) ? ` <span class="badge ${treeRoleBadgeClass(shownRole(p))}" title="Is tree mein add/edit kar sakta hai">👑 ${treeRoleLabel(shownRole(p))}</span>` : ""}${isUnlinked(p) ? ' <span class="badge" style="background:var(--terracotta-tint);color:var(--terracotta)" title="Kisi se link nahi hai">⚠️ Not linked</span>' : ""}<div class="muted" style="font-size:12.5px">${esc(label)} · ${esc(p.personCode || p.id)}</div>${kin ? `<div class="person-kin">${esc(kin)}</div>` : ""}</div></div>
-    <div class="person-side" style="display:flex;gap:8px;align-items:center">${p.status === "unclaimed" ? '<span class="badge">Unclaimed</span>' : '<span class="badge sage">Claimed</span>'}${adminToggleBtn(p)}${canInviteProfile(p) ? `<button type="button" class="secondary" style="padding:6px 12px;font-size:12.5px" title="Invite link bhejo" aria-label="Invite link bhejo" onclick="event.stopPropagation();openProfileInvite('${esc(p.id)}')">🔗<span class="person-del-txt"> Invite</span></button>` : ""}${canDeletePerson(p) ? `<button type="button" class="danger" style="padding:6px 12px;font-size:12.5px" title="Delete this profile" aria-label="Delete this profile" onclick="event.stopPropagation();deletePerson('${esc(p.id)}')">🗑<span class="person-del-txt"> Delete</span></button>` : ""}</div>
+    <div class="person-created muted" title="${esc(p.created_at ? fmtDateTime(p.created_at) : "Date available nahi")}">${p.created_at ? esc(fmtDate(p.created_at)) : "—"}</div>
+    <div class="person-status">${p.status === "unclaimed" ? '<span class="badge">Unclaimed</span>' : '<span class="badge sage">Claimed</span>'}</div>
+    <div class="person-side" style="display:flex;gap:8px;align-items:center;justify-content:flex-end">${adminToggleBtn(p)}${canInviteProfile(p) ? `<button type="button" class="secondary" style="padding:6px 12px;font-size:12.5px" title="Invite link bhejo" aria-label="Invite link bhejo" onclick="event.stopPropagation();openProfileInvite('${esc(p.id)}')">🔗<span class="person-del-txt"> Invite</span></button>` : ""}${canDeletePerson(p) ? `<button type="button" class="danger" style="padding:6px 12px;font-size:12.5px" title="Delete this profile" aria-label="Delete this profile" onclick="event.stopPropagation();deletePerson('${esc(p.id)}')">🗑<span class="person-del-txt"> Delete</span></button>` : ""}</div>
   </div>`).join("")}</div>`;
 }
 /* Make / Remove admin straight from the member row (only owner/admins; only claimed profiles can become admin). */
@@ -3027,9 +3041,12 @@ function refreshPeopleList() {
 }
 function setPeopleSearch(v) { peopleQuery = v || ""; if (peopleQuery.trim() && peopleOnlyAdmins) peopleOnlyAdmins = false; refreshPeopleList(); }
 function clearPeopleSearch() { peopleQuery = ""; const i = document.getElementById("peopleSearch"); if (i) { i.value = ""; i.focus(); } refreshPeopleList(); }
-function setPeopleUnlinked(on) { peopleOnlyUnlinked = !!on; peopleOnlyAdmins = false; refreshPeopleList(); }
-function setPeopleAdmins(on) { peopleOnlyAdmins = !!on; if (on) peopleOnlyUnlinked = false; refreshPeopleList(); }
-function setPeopleSort(v) { peopleSort = PEOPLE_SORTS[v] ? v : "name-asc"; refreshPeopleList(); }
+function setPeopleUnlinked(on) { peopleOnlyUnlinked = !!on; peopleOnlyAdmins = false; peopleOnlyClaimed = false; refreshPeopleList(); }
+function setPeopleClaimed(on) { peopleOnlyClaimed = !!on; if (on) { peopleOnlyUnlinked = false; peopleOnlyAdmins = false; } refreshPeopleList(); }
+function setPeopleAdmins(on) { peopleOnlyAdmins = !!on; if (on) { peopleOnlyUnlinked = false; peopleOnlyClaimed = false; } refreshPeopleList(); }
+function setPeopleSort(v) { peopleSort = PEOPLE_SORTS[v] ? v : "name-asc"; const sel = document.getElementById("peopleSort"); if (sel) sel.value = peopleSort; refreshPeopleList(); }
+/* Column heading click: first click = ascending, click again = descending */
+function sortPeopleBy(asc, desc) { setPeopleSort(peopleSort === asc ? desc : asc); }
 function people() {
   if (!peopleViewInit) { peopleViewInit = true; peopleOnlyAdmins = state.people.some(p => !p.external && (personTreeRole(p) === "admin" || (isTreeOwner() && personTreeRole(p) === "owner"))); }
   try { peopleDupCount = findDuplicateGroups().length; } catch (e) { peopleDupCount = 0; }
@@ -5484,7 +5501,7 @@ async function importGedcomPicked(inputEl) {
 Object.assign(window, {
   restoreDeleted,
   relPickerResults, relChoosePerson, relPickThumb, invHeadResults, invPickHead,
-  setProfilePanel, openEditLog, editlogLoad, elFilter, elReset, elTab, relBack, relZoom, relFit, setPeopleUnlinked, setPeopleAdmins,
+  setProfilePanel, openEditLog, editlogLoad, elFilter, elReset, elTab, relBack, relZoom, relFit, setPeopleUnlinked, setPeopleAdmins, setPeopleClaimed, sortPeopleBy,
   toggleTheme,
   setHoroscope, loadHoroscope, openHoroscope, openAstroSage, loadAstroKundli, astroGeoSearch, astroGeoPick, astroGeoClear, setHoroCity, tarotDraw, wallPickMedia, wallRemoveFile, wallViewImage, wallMediaShare, wallMediaDownload, wallSaveMedia,
   avatarFallback, sendChat, chatKey,

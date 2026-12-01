@@ -342,7 +342,29 @@ input[type=search]{-webkit-appearance:none;appearance:none}
 .person-main{flex:1;min-width:0}
 .person-txt{min-width:0}
 .person-txt strong{overflow-wrap:anywhere}
-.person-side{flex:none}
+.person-side{flex:none;min-width:150px}
+/* sortable column headings + created / status columns */
+.person-created{flex:none;width:104px;font-size:12.5px;white-space:nowrap}
+.person-status{flex:none;width:92px}
+.person-head{display:flex;align-items:center;gap:12px;padding:8px 10px 8px 14px;margin:0 0 4px;border-bottom:2px solid var(--line);font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft)}
+.person-head .ph-main{flex:1;min-width:0;padding-left:56px}
+.person-head .ph-created{flex:none;width:104px}
+.person-head .ph-status{flex:none;width:92px}
+.person-head .ph-actions{flex:none;min-width:150px;text-align:right}
+.ph-btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:4px;padding:4px 6px;margin:-4px -6px;border-radius:8px;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit}
+.ph-btn:hover{background:var(--plum-tint);color:var(--plum)}
+.ph-btn:focus-visible{outline:2px solid var(--plum)}
+.ph-btn.on{color:var(--plum)}
+/* colour coding: admin = plum, claimed = sage, unclaimed = gold */
+.person-row.pr-admin{background:var(--plum-tint);box-shadow:inset 5px 0 0 var(--plum)}
+.person-row.pr-claimed{background:var(--sage-tint);box-shadow:inset 5px 0 0 var(--sage)}
+.person-row.pr-unclaimed{background:var(--gold-tint);box-shadow:inset 5px 0 0 var(--gold)}
+.person-row.pr-admin,.person-row.pr-claimed,.person-row.pr-unclaimed{padding-left:14px;padding-right:10px;border-radius:10px;margin-bottom:4px;border-bottom-color:transparent}
+.people-legend{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 8px;font-size:12px;color:var(--ink-soft)}
+.people-legend .lg{display:inline-block;width:12px;height:12px;border-radius:4px;margin-right:5px;vertical-align:-2px}
+.lg-admin{background:var(--plum)}.lg-claimed{background:var(--sage)}.lg-unclaimed{background:var(--gold)}
+.ph-arrow{font-size:10px;opacity:.55}
+.ph-btn.on .ph-arrow{opacity:1}
 .person-row .avatar{width:44px;height:44px;font-size:14px}
 /* "More" menu sheet (phones) */
 .more-body .navgroup{margin-bottom:6px}
@@ -473,6 +495,18 @@ input[type=search]{-webkit-appearance:none;appearance:none}
   /* people list: icon-only delete so name + badge keep their room */
   .person-del-txt{display:none}
   .person-side .danger{padding:0 !important;width:44px;min-width:44px}
+}
+@media(max-width:760px){
+  /* phone: heading strip = Name | Created | Status (sort buttons); row wraps so nothing gets squeezed */
+  .person-head{gap:14px;padding:8px 10px;flex-wrap:wrap}
+  .person-head .ph-main,.person-head .ph-created,.person-head .ph-status{flex:none;width:auto;padding-left:0}
+  .person-head .ph-actions{display:none}
+  .person-row{flex-wrap:wrap !important}
+  .person-main{flex:1 1 100% !important}
+  .person-created{width:auto;margin-left:56px}
+  .person-created::before{content:"Created: "}
+  .person-status{width:auto}
+  .person-side{min-width:0;margin-left:auto}
 }
 
 /* ---- touch devices: comfortable tap targets ---- */
