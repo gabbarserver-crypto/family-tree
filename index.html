@@ -29,6 +29,54 @@
 <body>
   <div id="app"></div>
   <script type="module" src="/app.js"></script>
-  <script>if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));</script>
+  <script>
+  if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+
+  // Chrome/Android install prompt: show a small install card when Chrome signals
+  // the PWA is installable. The actual prompt is opened only by the button tap.
+  (() => {
+    let installEvent = null;
+    const dismissed = () => { try { return sessionStorage.getItem("ft-install-dismissed") === "1"; } catch (_) { return false; } };
+    const installed = () => window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+    let card;
+    function hide() { if (card) card.remove(); card = null; }
+    function show() {
+      if (!installEvent || installed() || dismissed() || card) return;
+      card = document.createElement("aside");
+      card.setAttribute("aria-label", "Install FamilyTree");
+      card.style.cssText = "position:fixed;z-index:99999;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));width:min(340px,calc(100vw - 32px));box-sizing:border-box;background:#fff;color:#211a2c;border:1px solid #e8e1ed;border-radius:18px;padding:16px;box-shadow:0 10px 36px rgba(35,20,50,.18);font:14px/1.45 Inter,system-ui,sans-serif;display:flex;gap:12px;align-items:center;";
+      const copy = document.createElement("div");
+      copy.style.cssText = "flex:1;min-width:0;";
+      copy.innerHTML = '<div style="font-weight:700;font-size:15px;margin-bottom:3px">Install FamilyTree</div><div style="color:#6f6878">Add it to your home screen for quick access.</div>';
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;flex-direction:column;gap:7px;align-items:stretch;";
+      const install = document.createElement("button");
+      install.type = "button";
+      install.textContent = "Install";
+      install.style.cssText = "border:0;border-radius:10px;background:#6b4a94;color:white;font-weight:700;padding:10px 14px;cursor:pointer;";
+      install.addEventListener("click", async () => {
+        if (!installEvent) return;
+        const promptEvent = installEvent;
+        installEvent = null;
+        hide();
+        try { await promptEvent.prompt(); await promptEvent.userChoice; } catch (_) {}
+      });
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Not now";
+      close.style.cssText = "border:0;background:transparent;color:#6f6878;font-size:12px;padding:3px;cursor:pointer;";
+      close.addEventListener("click", () => { try { sessionStorage.setItem("ft-install-dismissed","1"); } catch (_) {} hide(); });
+      actions.append(install, close);
+      card.append(copy, actions);
+      document.body.appendChild(card);
+    }
+    window.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault();
+      installEvent = event;
+      show();
+    });
+    window.addEventListener("appinstalled", () => { installEvent = null; hide(); });
+  })();
+</script>
 </body>
 </html>
