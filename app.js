@@ -129,9 +129,9 @@ function ownedPersonRows() {
 }
 function markPersonsPersisted() { personSnap.clear(); try { ownedPersonRows().forEach(r => personSnap.set(r.id, JSON.stringify(r))); } catch (e) {} }
 async function persistState() {
-  if (treeViewing) return; // read-only while viewing another person's tree
-  if (!supabase || !currentUser || !state.treeId) return;
-  if (state.joined) return joinSyncState();
+  if (treeViewing) { toast("This tree is read-only"); return false; }
+  if (!supabase || !currentUser || !state.treeId) { toast("Server save unavailable: sign in and open your own tree"); return false; }
+  if (state.joined) { await joinSyncState(); return true; }
   try {
     // Only write persons this user owns/claims; rewriting other people's rows is what RLS rejects (403 / 42501) and it fails the whole batch.
     // Write ONLY profiles that really changed on this device. Re-sending every owned profile from a stale copy
@@ -150,7 +150,8 @@ async function persistState() {
     }
     const relRows = state.relationships.filter(r => !r.tree_id || r.tree_id === state.treeId).map(r => ({ id: isUuid(r.id) ? r.id : crypto.randomUUID(), tree_id: state.treeId, person_a_id: r.from, person_b_id: r.to, relationship_type: r.type, created_by: currentUser.id, created_at: r.created_at || new Date().toISOString(), status: r.status === 'removed' ? 'removed' : 'active' }));
     if (relRows.length) { const { error } = await supabase.from('relationships').upsert(relRows, { onConflict: 'id' }); if (error) throw error; }
-  } catch (e) { console.error('Supabase save failed', e); toast('Saved locally in this session; server save failed'); }
+    return true;
+  } catch (e) { console.error('Supabase save failed', e); toast('Server save failed: ' + (e?.message || String(e))); return false; }
 }
 function isUuid(v) { return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v); }
 function normalizeDate(v) { if (!v) return null; const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0,10); }
@@ -4140,8 +4141,9 @@ async function saveProfileEdits(id) {
   p.details = { ...(p.details || {}), firstName: first, middleName: middle, surname: last, dod: dod || "", birth_time: g("mpBirthTime"), state: g("mpState"), city: g("mpCity"), married: document.getElementById("mpMarried").value, marriage: { ...((p.details || {}).marriage || {}), date: g("mpMarriageDate") } };
   if (p.details.marriage?.date) syncMarriageDate(id); else clearSpouseMarriageDate(id);   // husband / wife get the same anniversary
   if (p.me) { state.account.name = p.name; if (email && !emailPending) state.account.email = email; }
-  await save();
-  if (p.me && supabase && currentUser) { try { await supabase.from("profiles").update({ display_name: p.name, ...(email && !emailPending ? { email } : {}) }).eq("id", currentUser.id); } catch (e) { console.warn("display_name update failed", e); } }
+  const saved = await save();
+  if (saved === false) { toast("Profile edit server par save nahi hua. Error dekh kar dobara try karein."); return; }
+  if (p.me && supabase && currentUser) { try { const { error } = await supabase.from("profiles").update({ display_name: p.name, ...(email && !emailPending ? { email } : {}) }).eq("id", currentUser.id); if (error) throw error; } catch (e) { console.warn("display_name update failed", e); toast("Profile saved, but account display name update failed: " + (e?.message || e)); } }
   toast(emailPending ? `Profile updated. ${email} par confirmation link bheja gaya hai — click karte hi login email badal jayega.` : "Profile updated");
   render();
   if (profileInline) { profileInline = false; return; }          // edited inside the profile page: render() above already refreshed it
