@@ -104,18 +104,19 @@ function personToRow(p) {
 let joinSyncChain = Promise.resolve();
 function joinSyncState() {
   joinSyncChain = joinSyncChain.then(async () => {
-    const j = state.joined; if (!j) return;
+    const j = state.joined; if (!j) return true;
     const joinSnapKey = r => JSON.stringify(r);
     const people = state.people.filter(p => !p.external && (!j.known.has(p.id) || canEditPerson(p))).map(personToRow).filter(r => personSnap.get("j:" + r.id) !== joinSnapKey(r));
     const rels = state.relationships.filter(r => !j.knownRels.has(r.id) || r.status === "removed").map(r => ({ id: isUuid(r.id) ? r.id : crypto.randomUUID(), person_a_id: r.from, person_b_id: r.to, relationship_type: r.type, created_at: r.created_at || new Date().toISOString(), status: r.status === "removed" ? "removed" : "active" }));
-    if (!people.length && !rels.length) return;
+    if (!people.length && !rels.length) return true;
     const { data, error } = await supabase.rpc("join_sync", { p_tree_id: j.treeId, p_people: people, p_rels: rels });
-    if (error) { console.error("join_sync failed", error); toast("Server save failed: " + error.message); return; }
+    if (error) { console.error("join_sync failed", error); toast("Server save failed: " + error.message); return false; }
     people.forEach(r => personSnap.set("j:" + r.id, joinSnapKey(r)));
     state.people.forEach(p => j.known.add(p.id));
     state.relationships.forEach(r => { if (isUuid(r.id)) j.knownRels.add(r.id); });
     if (data && data.skipped) toast("Kuch changes allowed nahi the (approval ke baad purane profile edit ho sakte hain)");
-  }).catch(e => { console.error(e); toast("Server save failed: " + (e.message || e)); });
+    return !(data && data.skipped);
+  }).catch(e => { console.error(e); toast("Server save failed: " + (e.message || e)); return false; });
   return joinSyncChain;
 }
 
@@ -131,7 +132,7 @@ function markPersonsPersisted() { personSnap.clear(); try { ownedPersonRows().fo
 async function persistState() {
   if (treeViewing) { toast("This tree is read-only"); return false; }
   if (!supabase || !currentUser || !state.treeId) { toast("Server save unavailable: sign in and open your own tree"); return false; }
-  if (state.joined) { await joinSyncState(); return true; }
+  if (state.joined) return await joinSyncState();
   try {
     // Only write persons this user owns/claims; rewriting other people's rows is what RLS rejects (403 / 42501) and it fails the whole batch.
     // Write ONLY profiles that really changed on this device. Re-sending every owned profile from a stale copy
