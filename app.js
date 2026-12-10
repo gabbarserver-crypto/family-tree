@@ -128,7 +128,7 @@ function ownedPersonRows() {
     nickname: p.nickname || null, show_nickname: !!p.showNickname, birth_place: p.birthPlace || null, current_place: p.currentPlace || null, life_status: p.lifeStatus || 'living', details: p.details || {}
   }));
 }
-function markPersonsPersisted() { personSnap.clear(); try { ownedPersonRows().forEach(r => personSnap.set(r.id, JSON.stringify(r))); } catch (e) {} }
+function markPersonsPersisted() { personSnap.clear(); try { ownedPersonRows().forEach(r => personSnap.set(r.id, JSON.stringify(r))); } catch (e) { logErr("markPersonsPersisted", e); } }
 async function persistState() {
   if (treeViewing) { toast("This tree is read-only"); return false; }
   if (!supabase || !currentUser || !state.treeId) { toast("Server save unavailable: sign in and open your own tree"); return false; }
@@ -195,6 +195,11 @@ function avatarPalette(p) {
 }
 function toast(msg) { const x = document.createElement("div"); x.className = "toast"; x.textContent = msg; document.body.appendChild(x); setTimeout(() => x.remove(), 2200); }
 function esc(s) { return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+/* Safe value for a JS string INSIDE an inline onclick="fn('...')": esc() alone is not enough there, because the browser
+   decodes &#39; back to a quote before the JS runs. This hex-escapes every character that could break out. */
+function jsq(v) { return String(v ?? "").replace(/[\\'"<>&\n\r\u2028\u2029]/g, c => "\\x" + c.charCodeAt(0).toString(16).padStart(2, "0")); }
+/* Failures that used to be swallowed silently now leave a trace in the browser console (open DevTools / chrome://inspect). */
+function logErr(where, e) { try { console.warn("[FamilyTree] " + where + ":", e && e.message ? e.message : e); } catch (_) {} }
 /* "View another person's own tree" mode: state.people/relationships are temporarily swapped for that
    person's tree (read-only). treeViewing.backup holds MY tree so "Back to my tree" restores it instantly. */
 let treeViewing = null; // { ownerId, ownerName, backup: { people, relationships, treeCenterId, treeExpanded, treeScale } }
@@ -587,7 +592,7 @@ function navHTML(page, withLogout = true) {
 }
 function navItem(id, label, icon, page) {
   const ic = String(icon).startsWith("img:") ? `<img class="nav-img" src="${esc(String(icon).slice(4))}" alt="" width="22" height="22">` : icon;   // "img:/path.png" = picture icon
-  return `<button class="nav ${page === id ? "active" : ""}" onclick="go('${id}')"><span class="ic">${ic}</span><span>${label}</span></button>`;
+  return `<button class="nav ${page === id ? "active" : ""}" onclick="go('${jsq(id)}')"><span class="ic">${ic}</span><span>${label}</span></button>`;
 }
 /* Phones: the sidebar is hidden, so every page that is not a bottom tab lives in this "More" sheet. */
 const BOTTOM_TABS = ["home", "tree", "people", "wall", "horoscope"];   // Chat is inside the Wall feed now
@@ -690,7 +695,7 @@ async function initNativePush() {
       await PN.addListener("registration", t => { nativePushToken = t.value; saveDeviceToken(t.value); });
       await PN.addListener("registrationError", e => console.warn("push registration error", e));
       // App open: show the same in-app toast + refresh the bell
-      await PN.addListener("pushNotificationReceived", n => { toast("🔔 " + (n.title || "Naya notification")); try { pollNotifications(); } catch (e) {} });
+      await PN.addListener("pushNotificationReceived", n => { toast("🔔 " + (n.title || "Naya notification")); try { pollNotifications(); } catch (e) { logErr("pollNotifications(push)", e); } });
       // Tapped a notification: open the right place
       await PN.addListener("pushNotificationActionPerformed", a => {
         const d = (a.notification && a.notification.data) || {};
@@ -704,7 +709,7 @@ async function initNativePush() {
 }
 async function removeDeviceToken() {
   if (!nativePushToken || !supabase) return;
-  try { await supabase.from("device_tokens").delete().eq("token", nativePushToken); } catch (e) {}
+  try { await supabase.from("device_tokens").delete().eq("token", nativePushToken); } catch (e) { logErr("delete device token", e); }
 }
 async function logout() { await removeDeviceToken(); skipClaimSearch = false; if (supabase) await supabase.auth.signOut(); loggedIn = false; currentUser = null; state = { account: {}, people: [], relationships: [], connections: [], mergeRequests: [], events: [], posts: [], tickets: [], audit: [], treeId: null, joined: null }; location.hash = 'home'; render(); }
 
@@ -1881,7 +1886,7 @@ function treeBranch() {
       : addRelativeNode(it.ph, it.target)).join("");
     return `<div class="gen" data-gen="${g}">${html}</div>`;
   }).join("");
-  const banner = treeViewing ? `<div class="tree-view-banner"><img src="/assets/tree-icon.png" alt=""><span>Aap <b>${esc(treeViewing.ownerName)}</b> ki tree dekh rahe hain (sirf dekhne ke liye). Aapki apni tree chhupi hui hai.</span><button type="button" class="primary" onclick="exitTreeView()">← Meri tree par wapas</button></div>` : "";
+  const banner = treeViewing ? `<div class="tree-view-banner"><img src="/assets/tree-icon.png" alt=""><span>Aap <b>${esc(treeViewing.ownerName)}</b> ki tree dekh rahe hain (sirf dekhne ke liye). Aapki apni tree chhupi hui hai.</span>${treeViewing.trail && treeViewing.trail.length ? `<button type="button" class="ghost" onclick="treeViewBack()">← Pichli tree</button>` : ""}<button type="button" class="primary" onclick="exitTreeView()">← Meri tree par wapas</button></div>` : "";
   const bp = branchView && personById(branchView.id);
   const banner2 = bp ? `<div class="tree-view-banner"><span><b>${esc(bp.name)}</b> ki family tree (unke parents, bhai-behen, unke bachhe aur sab ke bachhe)</span><button type="button" class="primary" onclick="exitBranch()">← Meri tree par wapas</button></div>` : "";
   return `${banner}${banner2}<div class="tree-canvas" id="treeCanvas">
@@ -1902,7 +1907,7 @@ function treeBranch() {
 
 function addRelativeNode(typeKey, targetId) {
   const t = RELATION_TYPES[typeKey];
-  return `<div class="branch-node add-node" id="${nodeElId(placeholderId(typeKey, targetId))}" data-ph="${typeKey}" data-target="${esc(targetId)}" onclick="openAddRelative('${targetId}','${typeKey}')">+ Add ${t.label}</div>`;
+  return `<div class="branch-node add-node" id="${nodeElId(placeholderId(typeKey, targetId))}" data-ph="${typeKey}" data-target="${esc(targetId)}" onclick="openAddRelative('${jsq(targetId)}','${typeKey}')">+ Add ${t.label}</div>`;
 }
 
 function kidsCaption(id) {
@@ -1914,7 +1919,7 @@ function kidsCaption(id) {
 function branchNode(p, isCenter) {
   if (!p) return "";
   const expanded = treeExpanded.has(p.id);
-  const addBadge = canAddRelativeTo(p.id) ? `<button type="button" class="tree-badge left${expanded ? " open" : ""}" title="${expanded ? "Close" : "Add relative"}" onclick="event.stopPropagation();toggleTreeExpand('${p.id}')">${expanded ? "✕" : "＋"}</button>` : "";
+  const addBadge = canAddRelativeTo(p.id) ? `<button type="button" class="tree-badge left${expanded ? " open" : ""}" title="${expanded ? "Close" : "Add relative"}" onclick="event.stopPropagation();toggleTreeExpand('${jsq(p.id)}')">${expanded ? "✕" : "＋"}</button>` : "";
   // Top-right badge is ALWAYS the tree logo. If the person has their OWN account/tree, clicking opens (and shows) their tree
   // instead of mine; otherwise it just centres the tree on that person.
   const ownTree = !!supabase && !!currentUser && !!p.claimed_by && (treeViewing ? true : p.claimed_by !== currentUser.id);
@@ -1931,7 +1936,7 @@ function branchNode(p, isCenter) {
   const centerBadge = hasOwnTree ? `<button type="button" class="tree-badge right own-tree" title="${badgeTitle}" onclick="event.stopPropagation();${badgeClick}"><img src="/assets/tree-icon-grey.png" alt="Tree"></button>` : "";
   const dodYear = p.details?.dod ? new Date(p.details.dod).getFullYear() : "";
   const years = p.dob ? `${new Date(p.dob).getFullYear()} –${dodYear ? " " + dodYear : ""}` : (dodYear ? `– ${dodYear}` : "–");
-  return `<div class="branch-node ${p.me ? "me" : ""} ${isCenter && !p.me ? "me" : ""}${p.lifeStatus === "deceased" ? " gone" : ""}" id="${nodeElId(p.id)}" style="position:relative;cursor:pointer" title="View profile" onclick="openProfilePopup('${p.id}')">
+  return `<div class="branch-node ${p.me ? "me" : ""} ${isCenter && !p.me ? "me" : ""}${p.lifeStatus === "deceased" ? " gone" : ""}" id="${nodeElId(p.id)}" style="position:relative;cursor:pointer" title="View profile" onclick="openProfilePopup('${jsq(p.id)}')">
     ${addBadge}${centerBadge}
     ${avatarHTML(p, "photo" + (p.status !== "unclaimed" ? " claimed" : ""))}
     <strong>${esc(p.name)}</strong>
@@ -1954,8 +1959,16 @@ async function fetchPersonTree(person) {
   const { data: relationships } = await supabase.from("relationships").select("*").eq("tree_id", ft.id);
   return { tree_id: ft.id, members: members || [], persons: persons || [], relationships: relationships || [] };
 }
+/* claimed_by (= "this person has their own account/tree") can be missing on a person's card when that card is loaded from
+   ANOTHER person's tree. Remember every claim we have ever seen, so a card never loses its own-tree link while hopping
+   between trees (me -> mummy -> cousin -> cousin's husband -> back to cousin). */
+const claimCache = {};
+function rememberClaims(list) { (list || []).forEach(q => { if (q && q.id && q.claimed_by) claimCache[q.id] = q.claimed_by; }); }
+function healClaims(list) { (list || []).forEach(q => { if (q && q.id && !q.claimed_by && claimCache[q.id]) q.claimed_by = claimCache[q.id]; }); }
 async function openPersonTree(id) {
-  const p = personById(id);
+  rememberClaims(state.people); if (treeViewing) rememberClaims(treeViewing.backup.people);
+  let p = personById(id);
+  if (p && !p.claimed_by && claimCache[id]) p = { ...p, claimed_by: claimCache[id] };
   if (!p || !supabase || !currentUser) return;
   if (p.claimed_by === currentUser.id) { exitTreeView(); return; } // that's me -> back to my own tree
   if (!p.claimed_by) { toast("Is person ki apni tree nahi hai"); return; }
@@ -1969,6 +1982,7 @@ async function openPersonTree(id) {
     showNickname: x.show_nickname, birthPlace: x.birth_place, currentPlace: x.current_place, lifeStatus: x.life_status, details: x.details || {},
     treeRole: roleById[x.id] || "member", external: true
   }));
+  healClaims(people); rememberClaims(people);
   let rels = (data.relationships || []).filter(r => r.status !== "removed" && people.some(x => x.id === r.person_a_id) && people.some(x => x.id === r.person_b_id))
     .map(r => ({ id: r.id, from: r.person_a_id, to: r.person_b_id, type: r.relationship_type, status: r.status, tree_id: r.tree_id }));
   /* A claimed person's OWN tree can be empty (or thin) even though the family added links for them in someone else's
@@ -1987,8 +2001,12 @@ async function openPersonTree(id) {
       if (r.status !== "removed" && known.has(r.from) && known.has(r.to) && !seen.has(r.id)) { rels.push({ ...r }); seen.add(r.id); }
     });
   }
+  healClaims(people);
   if (people.length <= 1) { toast(p.name + " ne abhi apni tree mein koi family member add nahi kiya"); return; }
-  if (!treeViewing) treeViewing = { backup: { people: state.people, relationships: state.relationships, treeCenterId, treeExpanded, treeScale } };
+  if (!treeViewing) treeViewing = { trail: [], backup: { people: state.people, relationships: state.relationships, treeCenterId, treeExpanded, treeScale } };
+  treeViewing.trail = treeViewing.trail || [];
+  if (treeViewing.ownerId && treeViewing.ownerId !== p.id)
+    treeViewing.trail.push({ ownerId: treeViewing.ownerId, ownerName: treeViewing.ownerName, people: state.people, relationships: state.relationships, treeCenterId, treeScale });
   treeViewing.ownerId = p.id;
   treeViewing.ownerName = p.name;
   state.people = people;
@@ -1997,6 +2015,14 @@ async function openPersonTree(id) {
   treeCenterId = p.id;
   treeScale = 1;
   go("tree");
+}
+function treeViewBack() {
+  const t = treeViewing && treeViewing.trail && treeViewing.trail.pop();
+  if (!t) { exitTreeView(); return; }
+  treeViewing.ownerId = t.ownerId; treeViewing.ownerName = t.ownerName;
+  state.people = t.people; state.relationships = t.relationships;
+  treeExpanded = new Set(); treeCenterId = t.treeCenterId; treeScale = t.treeScale || 1;
+  go("tree"); requestAnimationFrame(drawTreeConnectors);
 }
 function exitTreeView(rerender = true) {
   if (!treeViewing) return;
@@ -3034,9 +3060,9 @@ function peopleListHTML() {
   const chips = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px">${chip(`👑 Admins (${adminsTotal})`, peopleOnlyAdmins, "setPeopleAdmins(true)", "Jo is tree mein add/edit kar sakte hain")}${chip(`ALL (${state.people.length})`, !peopleOnlyUnlinked && !peopleOnlyAdmins && !peopleOnlyClaimed, "setPeopleUnlinked(false)")}${chip(`✅ Claimed (${claimedTotal})`, peopleOnlyClaimed, "setPeopleClaimed(true)", "Jin profiles ko koi real user claim kar chuka hai")}${chip(`⚠️ Unlinked (${unlinkedTotal})`, peopleOnlyUnlinked, "setPeopleUnlinked(true)", "Jinka kisi se koi rishta link nahi hai")}${peopleDupCount ? chip(`🔀 Duplicates (${peopleDupCount})`, false, "go('merge')", "Same naam + same father (ya mother / spouse / DOB) wale profiles — ek mein jodo") : ""}</div>`;   // only shown when duplicates really exist
   const count = chips + `<p class="muted" style="font-size:12.5px;margin:0 0 8px">${rows.length === state.people.length ? rows.length + " members" : rows.length + " of " + state.people.length + " members"}</p><div class="people-legend"><span><i class="lg lg-admin"></i>Admin</span><span><i class="lg lg-claimed"></i>Claimed</span><span><i class="lg lg-unclaimed"></i>Unclaimed</span></div>`;
   if (!rows.length) return count + `<div class="card"><p class="muted">${peopleOnlyAdmins && !q ? "Abhi koi admin nahi hai. Koi bhi profile claim karne par automatically admin ban jata hai." : peopleOnlyUnlinked && !q ? "Koi unlinked profile nahi hai — sab kisi na kisi se juda hua hai. 🎉" : "Koi match nahi mila. Kuch aur search karke dekhein."}</p></div>`;
-  const th = (label, asc, desc, cls) => { const on = peopleSort === asc || peopleSort === desc; return `<button type="button" class="ph-btn${on ? " on" : ""}" onclick="sortPeopleBy('${asc}','${desc}')" title="${label} se sort karo">${label}<span class="ph-arrow">${peopleSort === asc ? "▲" : peopleSort === desc ? "▼" : "↕"}</span></button>`; };
+  const th = (label, asc, desc, cls) => { const on = peopleSort === asc || peopleSort === desc; return `<button type="button" class="ph-btn${on ? " on" : ""}" onclick="sortPeopleBy('${jsq(asc)}','${desc}')" title="${label} se sort karo">${label}<span class="ph-arrow">${peopleSort === asc ? "▲" : peopleSort === desc ? "▼" : "↕"}</span></button>`; };
   const head = `<div class="person-head"><div class="ph-main">${th("Name", "name-asc", "name-desc")}</div><div class="ph-created">${th("Created", "created-asc", "created-desc")}</div><div class="ph-status">${th("Status", "unclaimed", "status-desc")}</div><div class="ph-actions">Actions</div></div>`;
-  return count + `${head}<div class="list">${rows.map(({ p, label, kin }) => `<div class="row person-row ${!p.external && isAdminRow(p) ? "pr-admin" : isClaimedP(p) ? "pr-claimed" : "pr-unclaimed"}" style="cursor:pointer" onclick="openProfile('${p.id}')">
+  return count + `${head}<div class="list">${rows.map(({ p, label, kin }) => `<div class="row person-row ${!p.external && isAdminRow(p) ? "pr-admin" : isClaimedP(p) ? "pr-claimed" : "pr-unclaimed"}" style="cursor:pointer" onclick="openProfile('${jsq(p.id)}')">
     <div class="person-main" style="display:flex;gap:12px;align-items:center">${avatarHTML(p)}<div class="person-txt"><strong>${esc(p.name)}</strong>${!p.external && isAdminRow(p) ? ` <span class="badge ${treeRoleBadgeClass(shownRole(p))}" title="Is tree mein add/edit kar sakta hai">👑 ${treeRoleLabel(shownRole(p))}</span>` : ""}${isUnlinked(p) ? ' <span class="badge" style="background:var(--terracotta-tint);color:var(--terracotta)" title="Kisi se link nahi hai">⚠️ Not linked</span>' : ""}<div class="muted" style="font-size:12.5px">${esc(label)} · ${esc(p.personCode || p.id)}</div>${kin ? `<div class="person-kin">${esc(kin)}</div>` : ""}</div></div>
     <div class="person-created muted" title="${esc(p.created_at ? fmtDateTime(p.created_at) : "Date available nahi")}">${p.created_at ? esc(fmtDate(p.created_at)) : "—"}</div>
     <div class="person-status">${p.status === "unclaimed" ? '<span class="badge">Unclaimed</span>' : '<span class="badge sage">Claimed</span>'}</div>
@@ -3124,7 +3150,7 @@ function profile(id) {
   return `<div class="page-head"><h2>Profile</h2><p class="muted">Person profile &amp; media.</p></div>
   <div class="card profile-head">
     <div>${avatarHTML(p, "lg " + (p.me ? "gold" : ""))}
-      ${canChangePhoto(p) ? `<button class="ghost full" style="margin-top:10px" onclick="changePhoto('${p.id}')">Change Photo</button>` : ""}</div>
+      ${canChangePhoto(p) ? `<button class="ghost full" style="margin-top:10px" onclick="changePhoto('${jsq(p.id)}')">Change Photo</button>` : ""}</div>
     <div>
       <h1 style="font-family:var(--font-display);font-size:24px;margin-bottom:2px">${esc(p.name)}</h1>
       ${kinLine(p) ? `<p class="person-kin" style="margin:0 0 4px">${esc(kinLine(p))}</p>` : ""}
@@ -3714,12 +3740,12 @@ function wallPostHTML(m, ctx) {
     : `<img data-wm="${esc(x.path)}" alt="Post photo" loading="lazy" onclick="wallViewImage(this.src)">`).join("")}</div>` : "";
   return `<div class="wall-post" id="wp-${k}" data-media="${esc(JSON.stringify(media.map(x => x.path)))}">
     <div class="wall-post-head"><span><b>${esc(m.author_name || "Family member")}</b>${onWall} <span class="muted">· ${esc(fmtDateTime(m.created_at))}</span></span>
-      ${m.can_delete ? `<button type="button" class="ghost" title="Delete" onclick="wallDeletePost('${id}','${ctx}')">🗑</button>` : ""}</div>
+      ${m.can_delete ? `<button type="button" class="ghost" title="Delete" onclick="wallDeletePost('${jsq(id)}','${ctx}')">🗑</button>` : ""}</div>
     ${m.body ? `<div class="wall-body">${esc(m.body)}</div>` : ""}${mediaHTML}${wallLocTagHTML(m)}
     ${tags ? `<div class="wall-chips">With ${tags}</div>` : ""}
     <div class="wall-actions">
       <div class="wall-react" id="wr-${k}">${wallReactHTML(m.id, ctx, m.reactions || (Number(m.like_count) ? { heart: Number(m.like_count) } : {}), m.my_reaction || (m.liked_by_me ? "heart" : null))}</div>
-      <button type="button" class="wall-act" onclick="wallToggleComments('${id}','${ctx}')">💬 <span id="wcn-${k}">${Number(m.comment_count) || 0}</span></button>
+      <button type="button" class="wall-act" onclick="wallToggleComments('${jsq(id)}','${ctx}')">💬 <span id="wcn-${k}">${Number(m.comment_count) || 0}</span></button>
     </div>
     <div class="wall-comments" id="wc-${k}" hidden></div>
   </div>`;
@@ -3755,8 +3781,8 @@ function wallReactHTML(postId, ctx, reactions, mine) {
   const id = esc(postId), cur = WALL_REACTIONS.find(r => r[0] === mine);
   const summary = WALL_REACTIONS.map(r => [r, Number((reactions || {})[r[0]]) || 0]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1])
     .map(([r, n]) => `<span class="wall-rx${r[0] === mine ? " mine" : ""}">${r[1]} ${n}</span>`).join("");
-  return `<button type="button" class="wall-act${cur ? " on" : ""}" onclick="wallReactToggle('${id}','${ctx}')">${cur ? cur[1] : "🙂 React"}</button>${summary}
-    <div class="wall-picker" hidden>${WALL_REACTIONS.map(r => `<button type="button" class="${r[0] === mine ? "sel" : ""}" aria-label="${esc(r[2])}" onclick="wallReact('${id}','${ctx}','${r[0]}')">${r[1]}</button>`).join("")}</div>`;
+  return `<button type="button" class="wall-act${cur ? " on" : ""}" onclick="wallReactToggle('${jsq(id)}','${ctx}')">${cur ? cur[1] : "🙂 React"}</button>${summary}
+    <div class="wall-picker" hidden>${WALL_REACTIONS.map(r => `<button type="button" class="${r[0] === mine ? "sel" : ""}" aria-label="${esc(r[2])}" onclick="wallReact('${jsq(id)}','${ctx}','${r[0]}')">${r[1]}</button>`).join("")}</div>`;
 }
 function wallReactToggle(postId, ctx) { const pk = document.querySelector(`#wr-${ctx}-${postId} .wall-picker`); if (pk) pk.hidden = !pk.hidden; }
 async function wallReact(postId, ctx, key) {
@@ -3947,7 +3973,7 @@ function editlogPage() {
 }
 function elActorOptions() { return `<option value="">Sab</option>` + EL.actors.map(a => `<option value="${esc(a.actor_id)}" ${EL.f.actor === a.actor_id ? "selected" : ""}>${esc(a.actor_name || "Family member")}</option>`).join(""); }
 function elTabsHTML() {
-  return [["activity", "Activity"], ["changes", "Changes"], ["deleted", "🗑️ Deleted"]].map(([k, l]) => `<button type="button" class="${EL.tab === k ? "primary" : "secondary"}" onclick="elTab('${k}')">${l}</button>`).join("");
+  return [["activity", "Activity"], ["changes", "Changes"], ["deleted", "🗑️ Deleted"]].map(([k, l]) => `<button type="button" class="${EL.tab === k ? "primary" : "secondary"}" onclick="elTab('${jsq(k)}')">${l}</button>`).join("");
 }
 function elTab(k) { EL.tab = k; const t = document.getElementById("elTabs"); if (t) t.innerHTML = elTabsHTML(); if (k === "deleted") loadDeletedList(); else elRenderList(); }
 /* 🗑️ Deleted tab: permanent copies of deleted profiles. Owner + admins see them; only the OWNER gets "Restore". */
@@ -3976,7 +4002,7 @@ async function restoreDeleted(id, name) {
   const { error } = await supabase.rpc("restore_deleted_person", { p_id: id });
   if (error) { toast("Restore nahi hua: " + error.message); return; }
   toast(`${name} wapas aa gaye ✅`);
-  try { await loadProductionState(currentUser); } catch (e) {}
+  try { await loadProductionState(currentUser); } catch (e) { logErr("loadProductionState", e); }
   render();
   setTimeout(() => { EL.tab = "deleted"; const t = document.getElementById("elTabs"); if (t) t.innerHTML = elTabsHTML(); loadDeletedList(); }, 50);
 }
@@ -4391,7 +4417,7 @@ function mergePickSearch(key, typing) {
   const hay = p => [p.name, p.nickname, p.personCode, showMobile(p), showEmail(p)].filter(Boolean).join(" ").toLowerCase();
   const hits = mergeCandidates().filter(p => words.every(w => hay(p).includes(w)))
     .sort((a, b) => (+b.name.toLowerCase().startsWith(words[0] || "") - +a.name.toLowerCase().startsWith(words[0] || "")) || a.name.localeCompare(b.name));
-  box.innerHTML = hits.slice(0, 8).map(p => `<button type="button" class="mpick-item" onclick="mergePickChoose('${key}','${esc(p.id)}')"><b>${esc(p.name)}</b>${p.me ? " (You)" : ""}${p.external ? " (dusri tree)" : ""}<small class="muted">${esc(personHint(p))}${p.personCode ? " · " + esc(p.personCode) : ""}</small></button>`).join("")
+  box.innerHTML = hits.slice(0, 8).map(p => `<button type="button" class="mpick-item" onclick="mergePickChoose('${jsq(key)}','${esc(p.id)}')"><b>${esc(p.name)}</b>${p.me ? " (You)" : ""}${p.external ? " (dusri tree)" : ""}<small class="muted">${esc(personHint(p))}${p.personCode ? " · " + esc(p.personCode) : ""}</small></button>`).join("")
     + (hits.length > 8 ? `<div class="mpick-more muted">+${hits.length - 8} aur — naam ka aur hissa likho</div>` : "")
     || '<div class="mpick-more muted">Koi profile nahi mila</div>';
   box.hidden = false;
@@ -4763,7 +4789,7 @@ function evWishHTML(e) {
   const key = evWishKey(e);
   return evWishedAlready(key)
     ? `<span class="ev-wished" data-wk="${esc(key)}">✓ Wish bheji</span>`
-    : `<button type="button" class="ev-wish" data-wk="${esc(key)}" onclick="event.stopPropagation();openEventWish('${e.type}','${esc(e.ids.join(","))}','${evDateKey(e.date)}')">🎁 Wish</button>`;
+    : `<button type="button" class="ev-wish" data-wk="${esc(key)}" onclick="event.stopPropagation();openEventWish('${jsq(e.type)}','${esc(e.ids.join(","))}','${evDateKey(e.date)}')">🎁 Wish</button>`;
 }
 function evRowHTML(e) {
   const dt = e.date, mon = dt.toLocaleString("en-IN", { month: "short" }), wd = dt.toLocaleString("en-IN", { weekday: "short" });
@@ -5085,7 +5111,7 @@ async function dmMarkRead(k) {
   let any = false;
   dmMessages.forEach(m => { if (!m.local && m.sender_id === k && !m.read_at) { m.read_at = new Date().toISOString(); any = true; } });
   if (!any || !supabase || dmLocalOnly) return;
-  try { await supabase.rpc("mark_dm_read", { p_tree: state.treeId, p_other: k }); } catch (e) {}
+  try { await supabase.rpc("mark_dm_read", { p_tree: state.treeId, p_other: k }); } catch (e) { logErr("mark_dm_read", e); }
   refreshDmBadge(true);
 }
 function dmPresenceRefresh() {   // update the dots in place so a search box being typed in is never re-rendered
@@ -5156,7 +5182,7 @@ async function refreshDmBadge(force) {
   if (!supabase || !currentUser || !state.treeId || isPendingJoiner() || dmLocalOnly) return;
   if (!force && Date.now() - dmBadgeAt < 20000) return;
   dmBadgeAt = Date.now();
-  try { const r = await supabase.rpc("dm_unread_count", { p_tree: state.treeId }); if (!r.error) { dmUnread = Number(r.data) || 0; dmPaintBadge(); } } catch (e) {}
+  try { const r = await supabase.rpc("dm_unread_count", { p_tree: state.treeId }); if (!r.error) { dmUnread = Number(r.data) || 0; dmPaintBadge(); } } catch (e) { logErr("dm_unread_count", e); }
 }
 
 
@@ -5167,7 +5193,7 @@ function sharing() {
   <div class="card"><h3>Share My Person Profile</h3>
     <div class="card" style="text-align:center;background:var(--plum-tint);border:none;font-family:var(--font-display);font-size:22px;font-weight:600;letter-spacing:.06em;color:var(--plum-deep)">${myId}</div>
     <p class="muted" style="margin-top:10px">Unique Person ID — safe to share. Private contact information is not shown.</p>
-    <div class="actions"><button class="primary" onclick="shareId('${myId}')">Share ID</button><button class="secondary" onclick="toast('Demo: QR code generated')">▦ QR Code</button><button class="secondary" onclick="toast('Demo: invite link copied')">🔗 Invite Link</button></div>
+    <div class="actions"><button class="primary" onclick="shareId('${jsq(myId)}')">Share ID</button><button class="secondary" onclick="toast('Demo: QR code generated')">▦ QR Code</button><button class="secondary" onclick="toast('Demo: invite link copied')">🔗 Invite Link</button></div>
   </div>
   <div class="card"><h3>Invite Relative</h3>
     <div class="field"><label>Mobile number or email</label><input id="inviteContact" placeholder="e.g. 98XXXXXXXX"></div>
@@ -5224,7 +5250,7 @@ async function loadSupportTickets(user) {
   try { // staff may not be allowed to read other profiles; then we simply show "User"
     const reqIds = [...new Set((tickets || []).map(t => t.requester_profile_id))];
     if (reqIds.length) { const r = await supabase.from("profiles").select("id,display_name,email").in("id", reqIds); (r.data || []).forEach(p => { names[p.id] = p.display_name || p.email; }); }
-  } catch (e) {}
+  } catch (e) { logErr("chat/dm block", e); }
   state.tickets = (tickets || []).map(t => {
     const ms = msgs.filter(m => m.ticket_id === t.id).map(m => ({ from: m.sender_profile_id === t.requester_profile_id ? "user" : "staff", text: m.message, at: m.created_at }));
     if (!ms.length && t.description) ms.push({ from: "user", text: t.description, at: t.created_at });
@@ -5541,7 +5567,7 @@ Object.assign(window, {
   assignTicket, refreshSupport, arRelTypeChanged, cityPicked, cityStateChanged,
   importGedcomPicked, exportGedcom, setPeopleSearch, clearPeopleSearch, setPeopleSort, openMoreMenu, closeMoreMenu,
   /* these were used by inline onclick/onchange but never exported, so the Branch/Chart switch, the whole Chart toolbar and the profile Privacy dropdown did nothing */
-  openRelationChart, openNotifications, closeNotifications, notifAct, setEvFilter, setEvRange, openEventWish, dqAnother, dqShare, dqDownload, openPersonWall, openNewWallPost, wallToggleTagPicker, wallToggleLoc, wallLocRender, wallLocClear, wallLocGPS, wallLocSearch, wallLocPick, wallLocPaste, wallLocToggleMap, wallAddTag, wallRemoveTag, wallPost, wallReactToggle, wallReact, wallToggleComments, wallAddComment, wallDeleteComment, wallDeletePost, setTreeStyle, chartAddMenu, chartBack, chartFit, chartGoFamily, chartOpen, chartSetRoot, chartZoom, chartPanStart, chartWheel, setPrivacy, invitationCreate, invitationAddFamily, invitationAddManual, invitationChoose, invitationSetStatus, invitationRemoveGuest, invitationDelete, loadPrivateInvitations
+  treeViewBack, openRelationChart, openNotifications, closeNotifications, notifAct, setEvFilter, setEvRange, openEventWish, dqAnother, dqShare, dqDownload, openPersonWall, openNewWallPost, wallToggleTagPicker, wallToggleLoc, wallLocRender, wallLocClear, wallLocGPS, wallLocSearch, wallLocPick, wallLocPaste, wallLocToggleMap, wallAddTag, wallRemoveTag, wallPost, wallReactToggle, wallReact, wallToggleComments, wallAddComment, wallDeleteComment, wallDeletePost, setTreeStyle, chartAddMenu, chartBack, chartFit, chartGoFamily, chartOpen, chartSetRoot, chartZoom, chartPanStart, chartWheel, setPrivacy, invitationCreate, invitationAddFamily, invitationAddManual, invitationChoose, invitationSetStatus, invitationRemoveGuest, invitationDelete, loadPrivateInvitations
 });
 
 window.addEventListener("hashchange", render);
@@ -5590,7 +5616,7 @@ async function bootOnce() {
 async function resolveJoinState(user) {
   state.joined = null; state.joinNotice = null;
   let data = null;
-  try { const r = await supabase.rpc("my_join_state"); if (!r.error) data = r.data; } catch (e) {}
+  try { const r = await supabase.rpc("my_join_state"); if (!r.error) data = r.data; } catch (e) { logErr("my_join_state", e); }
   if (!data) return; // SQL not installed yet, or never asked to join -> normal behaviour
   if (data.status === "pending" || data.status === "approved") {
     state.joined = { requestId: data.request_id, treeId: data.tree_id, personId: data.person_id, status: data.status, treeName: data.tree_name, known: new Set(), knownRels: new Set() };
@@ -5609,7 +5635,7 @@ function startJoinPoll() {
     try {
       const r = await supabase.rpc("my_join_state"); const s = r.data && r.data.status;
       if (s && s !== "pending") { clearInterval(joinPoll); joinPoll = null; toast(s === "approved" ? "Aapki join request approve ho gayi!" : "Aapki join request reject ho gayi"); bootAuthenticatedApp(); }
-    } catch (e) {}
+    } catch (e) { logErr("join block", e); }
   }, 30000);
 }
 function joinBannerHTML() {
@@ -5807,7 +5833,7 @@ async function needsClaimStep(user) {
 }
 async function renderClaimStep() {
   let pending = [];
-  try { const r = await supabase.rpc('my_pending_claims'); pending = r.error ? [] : (r.data || []); } catch (e) {}
+  try { const r = await supabase.rpc('my_pending_claims'); pending = r.error ? [] : (r.data || []); } catch (e) { logErr("my_pending_claims", e); }
   const f = (id, label, ph, extra = '') => `<div class="field"><label>${label}</label><input id="${id}" placeholder="${ph}" autocomplete="off" ${extra} onkeydown="if(event.key==='Enter'){event.preventDefault();runClaimSearch()}"></div>`;
   document.getElementById('app').innerHTML = `<main class="login"><section class="login-card" style="max-width:560px">
     <div class="eyebrow">Welcome</div>
