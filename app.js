@@ -1,4 +1,4 @@
-import { supabase, supabaseConfigured, signInWithGoogle, signInWithFacebook, handleNativeAuthUrl, sendPhoneOtp, verifyPhoneOtp, startPhoneLink, verifyPhoneLink } from "./supabase.js";
+import { supabase, supabaseConfigured, signInWithGoogle, signInWithFacebook, handleNativeAuthUrl, sendPhoneOtp, verifyPhoneOtp, startPhoneLink, verifyPhoneLink, signUpUsername, signInUsername, signInEmailPassword, signUpEmailPassword, signInPhonePassword, setAccountPassword, isUsernameEmail } from "./supabase.js";
 import { importGedcomFile, treeToGedcom } from "./gedcom.js";
 import { webPushSupported, webPushPermission, getWebPushToken, requestWebPush } from "./webpush.js";
 
@@ -646,6 +646,7 @@ function renderLogin() {
       <button class="btn-otp" onclick="phoneLogin()">${I.ph} Continue with WhatsApp OTP</button>
     </div>
     <div class="login2-or">OR</div>
+    ${passwordLoginHTML()}
     <div class="login2-feats">
       <div>${I.fam}Add Family<br>Members</div>
       <div>${I.mem}Preserve<br>Memories</div>
@@ -653,6 +654,84 @@ function renderLogin() {
     </div>
     <div class="login2-foot"><div>⚡ Powered by Supabase Auth</div><div>🔒 Secure • Reliable • Always with You</div></div>
   </div></section></main>`;
+}
+/* ---------------- password login: Username / Email (Gmail) / Phone ---------------- */
+const loginUI = { tab: "username", mode: "login" };
+function passwordLoginHTML() {
+  const t = loginUI.tab, signup = loginUI.mode === "signup" && t !== "phone";
+  const tab = (id, label) => `<button type="button" class="${t === id ? "on" : ""}" onclick="setLoginTab('${id}')">${label}</button>`;
+  const idField = t === "username"
+    ? `<div class="field"><label>Username</label><input id="lgUser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. saurabh_sharma" onkeydown="if(event.key==='Enter')submitLogin()"></div>`
+    : t === "email"
+    ? `<div class="field"><label>Email (Gmail)</label><input id="lgEmail" type="email" autocomplete="email" placeholder="name@gmail.com" onkeydown="if(event.key==='Enter')submitLogin()"></div>`
+    : `<div class="field"><label>Phone number</label><input id="lgPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="98XXXXXXXX  (ya +country code)" onkeydown="if(event.key==='Enter')submitLogin()"></div>`;
+  return `<div class="lg-pw">
+    <div class="lg-tabs">${tab("username", "Username")}${tab("email", "Email")}${tab("phone", "Phone")}</div>
+    ${idField}
+    <div class="field"><label>Password</label><input id="lgPass" type="password" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="${signup ? "Kam se kam 8 akshar" : "Password"}" onkeydown="if(event.key==='Enter')submitLogin()"></div>
+    ${signup ? `<div class="field"><label>Confirm password</label><input id="lgPass2" type="password" autocomplete="new-password" placeholder="Password dobara" onkeydown="if(event.key==='Enter')submitLogin()"></div>` : ""}
+    <button type="button" id="lgBtn" class="primary full" onclick="submitLogin()">${signup ? "Create account" : "Login"}</button>
+    ${t === "phone"
+      ? `<p class="muted lg-note">Pehli baar? Upar <b>WhatsApp OTP</b> se login karo, phir Profile → <b>Set password</b> dabao. Uske baad phone + password se login hoga.</p>`
+      : `<p class="muted lg-note">${signup ? "Pehle se account hai?" : "Naya account?"} <a href="#" onclick="setLoginMode('${signup ? "login" : "signup"}');return false">${signup ? "Login karo" : "Create account"}</a></p>`}
+  </div>`;
+}
+function setLoginTab(t) { loginUI.tab = t; if (t === "phone") loginUI.mode = "login"; renderLogin(); }
+function setLoginMode(m) { loginUI.mode = m; renderLogin(); }
+function normUsername(raw) { const u = String(raw || "").trim().toLowerCase(); return /^[a-z0-9._]{3,24}$/.test(u) ? u : null; }
+function friendlyAuthError(e) {
+  const m = String(e?.message || e || "");
+  if (/invalid login|invalid credentials/i.test(m)) return "Login ID ya password galat hai.";
+  if (/not confirmed/i.test(m)) return "Email abhi confirm nahi hua. Mail me aaye link par click karo.";
+  if (/already (been )?registered|already exists|already in use|taken/i.test(m)) return "Ye pehle se registered hai. Login karo ya doosra naam/email use karo.";
+  if (/rate limit|too many|only request this after/i.test(m)) return "Bahut zyada try ho gaye. Thodi der baad dobara try karo.";
+  if (/password/i.test(m) && /(short|least|characters|weak)/i.test(m)) return "Password kam se kam 8 akshar ka rakho.";
+  return m || "Login nahi ho paya";
+}
+async function submitLogin() {
+  if (!supabase) return toast("Supabase is not configured");
+  const g = id => (document.getElementById(id)?.value || "");
+  const t = loginUI.tab, signup = loginUI.mode === "signup" && t !== "phone";
+  const pw = g("lgPass");
+  if (pw.length < (signup ? 8 : 1)) return toast(signup ? "Password kam se kam 8 akshar ka rakho" : "Password daalo");
+  if (signup && pw !== g("lgPass2")) return toast("Dono password same nahi hain");
+  const b = document.getElementById("lgBtn"); if (b) { b.disabled = true; b.textContent = "Please wait…"; }
+  try {
+    if (t === "username") {
+      const u = normUsername(g("lgUser"));
+      if (!u) throw new Error("Username 3-24 akshar ka ho: a-z, 0-9, . ya _");
+      if (signup) await signUpUsername(u, pw);
+      await signInUsername(u, pw);
+    } else if (t === "email") {
+      const em = g("lgEmail").trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) throw new Error("Sahi email daalo");
+      if (signup) { const now = await signUpEmailPassword(em, pw); if (!now) { toast(em + " par confirmation link bheja gaya. Link par click karke phir login karo."); loginUI.mode = "login"; renderLogin(); return; } }
+      else await signInEmailPassword(em, pw);
+    } else {
+      const ph = normPhone(g("lgPhone"));
+      if (!ph) throw new Error("Sahi phone number daalo (10 digit)");
+      await signInPhonePassword(ph, pw);
+    }
+    // success: onAuthStateChange(SIGNED_IN) starts the app boot
+  } catch (e) { toast(friendlyAuthError(e)); const b2 = document.getElementById("lgBtn"); if (b2) { b2.disabled = false; b2.textContent = signup ? "Create account" : "Login"; } }
+}
+
+/* Set / change password (profile page) - works for Google, WhatsApp, email and username accounts. */
+function openSetPassword() {
+  profileModalShell(`<div class="modal-head"><h3>🔑 Set / change password</h3><button type="button" class="ghost" aria-label="Close" onclick="closeEditProfile()">✕</button></div>
+    <div class="form modal-body">
+      <p class="muted" style="font-size:13px;margin:0 0 8px">Password set karne ke baad aap Email + password ya Phone + password se bhi login kar sakte ho.</p>
+      <div class="field"><label>New password</label><input id="spPass" type="password" autocomplete="new-password" placeholder="Kam se kam 8 akshar"></div>
+      <div class="field"><label>Confirm password</label><input id="spPass2" type="password" autocomplete="new-password"></div>
+    </div>
+    <div class="actions modal-foot"><button type="button" class="ghost" onclick="closeEditProfile()">Cancel</button><button type="button" class="primary" onclick="saveNewPassword()">Save password</button></div>`);
+}
+async function saveNewPassword() {
+  const p1 = document.getElementById("spPass")?.value || "", p2 = document.getElementById("spPass2")?.value || "";
+  if (p1.length < 8) return toast("Password kam se kam 8 akshar ka rakho");
+  if (p1 !== p2) return toast("Dono password same nahi hain");
+  try { await setAccountPassword(p1); closeEditProfile(); toast("Password set ho gaya ✅"); }
+  catch (e) { toast(friendlyAuthError(e)); }
 }
 async function googleLogin() { try { await signInWithGoogle(); } catch(e) { toast(e.message); } }
 async function facebookLogin() { try { await signInWithFacebook(); } catch(e) { toast(e.message); } }
@@ -953,7 +1032,21 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("mess
   if (m.type === "ft-push") { toast("🔔 " + (m.title || "Naya notification") + (m.body ? " — " + m.body : "")); try { pollNotifications(); } catch (_) {} }
   if (m.type === "ft-open" && m.page) { try { go(m.page); } catch (_) {} }
 });
-async function logout() { await removeDeviceToken(); skipClaimSearch = false; skipPhoneConflict = false; if (supabase) await supabase.auth.signOut(); loggedIn = false; currentUser = null; state = { account: {}, people: [], relationships: [], connections: [], mergeRequests: [], events: [], posts: [], tickets: [], audit: [], treeId: null, joined: null }; location.hash = 'home'; render(); }
+let authEpoch = 0;   // bumped on logout so a boot that was still running cannot bring the old session back
+async function logout() {
+  authEpoch++; bootQueued = false;
+  try { await removeDeviceToken(); } catch (e) {}
+  try { if (typeof joinPoll !== "undefined" && joinPoll) { clearInterval(joinPoll); joinPoll = null; } } catch (e) {}
+  skipClaimSearch = false; skipPhoneConflict = false;
+  loggedIn = false; currentUser = null;
+  state = { account: {}, people: [], relationships: [], connections: [], mergeRequests: [], events: [], posts: [], tickets: [], audit: [], treeId: null, joined: null };
+  bootRunning = false;
+  location.hash = 'home';
+  renderLogin();   // show the login page at once - never wait for signOut() (it was leaving "Signing you in..." on screen)
+  try { if (supabase) await Promise.race([supabase.auth.signOut(), new Promise(r => setTimeout(r, 4000))]); } catch (e) {}
+  try { Object.keys(localStorage).filter(k => /^sb-.+-auth-token$/.test(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  bootRunning = false; loggedIn = false; renderLogin();
+}
 
 /* ---------------- Notifications (🔔 in the header) ----------------
    Counts everything that waits for me: people asking to join the tree, profile-claim requests, "add you to my tree" requests,
@@ -3585,7 +3678,7 @@ function detailRowsHTML(p) {
 function personDetailsCard(p) {
   return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
       <h3 style="margin:0">Personal details</h3>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${p.me ? `<button class="secondary" onclick="openChangeEmail('${esc(p.id)}')">✉️ Change email</button>` : ""}${p.me && supabase && currentUser && !currentUser.phone ? `<button class="secondary" onclick="openLinkPhone('${esc(p.id)}')">📱 Link WhatsApp login</button>` : ""}${p.me && supabase && personTreeRole(p) !== "owner" ? `<button class="secondary" onclick="openTransferProfile('${esc(p.id)}')">🔁 Transfer profile</button>` : ""}${p.me ? `<button class="danger" onclick="openDeleteMyProfile()">🗑 Delete my profile</button>` : ""}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${p.me ? `<button class="secondary" onclick="openChangeEmail('${esc(p.id)}')">✉️ Change email</button>` : ""}${p.me && supabase ? `<button class="secondary" onclick="openSetPassword()">🔑 Set password</button>` : ""}${p.me && supabase && currentUser && !currentUser.phone ? `<button class="secondary" onclick="openLinkPhone('${esc(p.id)}')">📱 Link WhatsApp login</button>` : ""}${p.me && supabase && personTreeRole(p) !== "owner" ? `<button class="secondary" onclick="openTransferProfile('${esc(p.id)}')">🔁 Transfer profile</button>` : ""}${p.me ? `<button class="danger" onclick="openDeleteMyProfile()">🗑 Delete my profile</button>` : ""}</div>
     </div>
     ${detailRowsHTML(p)}
   </div>`;
@@ -5785,6 +5878,7 @@ async function importGedcomPicked(inputEl) {
    scoped to the module — they are NOT attached to window automatically
    the way classic <script> globals are. */
 Object.assign(window, {
+  setLoginTab, setLoginMode, submitLogin, openSetPassword, saveNewPassword,
   enableWebPushClick, restoreDeleted,
   relPickerResults, relChoosePerson, relPickThumb, invHeadResults, invPickHead,
   setProfilePanel, openEditLog, editlogLoad, elFilter, elReset, elTab, relBack, relZoom, relFit, setPeopleUnlinked, setPeopleAdmins, setPeopleClaimed, sortPeopleBy,
@@ -5829,15 +5923,19 @@ async function bootAuthenticatedApp() {
 }
 async function bootOnce() {
   if (!supabase) { renderLogin(); return; }
+  const epoch = authEpoch;
   const returningFromLogin = /[?&#](code|access_token|refresh_token)=/.test(location.search + location.hash);
   if (!loggedIn && (returningFromLogin || hasStoredSession())) showBootLoader();
-  const { data: sdata } = await supabase.auth.getSession(); // waits until the OAuth redirect has been processed
+  let sdata = null;
+  try { ({ data: sdata } = await supabase.auth.getSession()); } catch (e) { console.warn("getSession failed", e); } // waits until the OAuth redirect has been processed
+  if (epoch !== authEpoch) return;   // user logged out while we were loading
   let user = sdata?.session?.user || null;
   if (user) {
     const { data: u, error: ue } = await supabase.auth.getUser();
     if (!ue && u?.user) user = u.user;
     else if (ue && (ue.status === 401 || ue.status === 403)) user = null; // token really invalid; other errors (offline) keep the session
   }
+  if (epoch !== authEpoch) return;
   if (!user) { loggedIn = false; renderLogin(); return; }
   currentUser = user;
   loggedIn = true;
@@ -5851,6 +5949,8 @@ async function bootOnce() {
     render();
   } catch (e) { console.error(e); toast('Could not load your family data: ' + e.message); render(); }
 }
+// safety net: if the "Signing you in..." screen is still there after 15s and nobody is logged in, show the login page
+setInterval(() => { if (!loggedIn && !bootRunning && document.getElementById("bootLoader")) renderLogin(); }, 15000);
 
 /* ---------------- join someone's tree: preview -> request -> (pending: add only) -> approve / reject ---------------- */
 async function resolveJoinState(user) {
@@ -6148,13 +6248,13 @@ async function ensureProfileAndTree(user) {
   let profile = profRes.data, error = profRes.error;
   if (error) throw error;
   if (!profile) {
-    const { data, error: pe } = await supabase.from('profiles').insert({ id: user.id, display_name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Family Member', email: user.email || null, phone: user.phone || null }).select().single();
+    const { data, error: pe } = await supabase.from('profiles').insert({ id: user.id, display_name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Family Member', email: (user.email && !isUsernameEmail(user.email)) ? user.email : null, phone: user.phone || null }).select().single();
     if (pe) throw pe; profile = data;
   }
   let tree = treeRes.data; const te = treeRes.error;
   if (te) throw te;
   if (!tree) { const { data: nt, error: ne } = await supabase.from('family_trees').insert({ name: (profile.display_name || 'My') + " Family Tree", owner_id: user.id }).select().single(); if (ne) throw ne; tree = nt; }
-  state.account = { name: profile.display_name || 'Family Member', email: profile.email || user.email || '', role: 'member', profileId: user.id };
+  state.account = { name: profile.display_name || 'Family Member', email: profile.email || (isUsernameEmail(user.email) ? '' : user.email) || '', role: 'member', profileId: user.id };
   state.treeId = tree.id;
 }
 
