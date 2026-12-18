@@ -2,28 +2,31 @@
 // Supabase makes + verifies the OTP itself; this function only DELIVERS it.
 //
 // Deploy:  supabase functions deploy whatsapp-otp --no-verify-jwt
-// Secrets: supabase secrets set SEND_SMS_HOOK_SECRET='v1,whsec_xxx' WA_ACCESS_TOKEN='EAAG...' \
-//            WA_PHONE_NUMBER_ID='123456789' WA_TEMPLATE_NAME='familytree_login_otp' WA_TEMPLATE_LANG='en'
-// Then: Supabase Dashboard > Authentication > Hooks > Send SMS > HTTPS > this function's URL.
+// Secrets: SEND_SMS_HOOK_SECRET ('v1,whsec_xxx'), WA_ACCESS_TOKEN, WA_PHONE_NUMBER_ID, WA_TEMPLATE_NAME, WA_TEMPLATE_LANG
+// Then: Supabase Dashboard > Authentication > Hooks > Send SMS > HTTPS > this function's URL (and Save the hook).
 import { Webhook } from "https://esm.sh/standardwebhooks@1.0.0";
 
-const HOOK_SECRET = (Deno.env.get("SEND_SMS_HOOK_SECRET") ?? "").replace("v1,whsec_", "");
-const WA_TOKEN = Deno.env.get("WA_ACCESS_TOKEN") ?? "";
-const WA_PHONE_ID = Deno.env.get("WA_PHONE_NUMBER_ID") ?? "";
-const WA_TEMPLATE = Deno.env.get("WA_TEMPLATE_NAME") ?? "familytree_login_otp";
-const WA_LANG = Deno.env.get("WA_TEMPLATE_LANG") ?? "en";
+const HOOK_SECRET = (Deno.env.get("SEND_SMS_HOOK_SECRET") ?? "").trim().replace(/^v1,/, "").replace(/^whsec_/, "");
+const WA_TOKEN = (Deno.env.get("WA_ACCESS_TOKEN") ?? "").trim();
+const WA_PHONE_ID = (Deno.env.get("WA_PHONE_NUMBER_ID") ?? "").trim();
+const WA_TEMPLATE = (Deno.env.get("WA_TEMPLATE_NAME") ?? "familytree_login_otp").trim();
+const WA_LANG = (Deno.env.get("WA_TEMPLATE_LANG") ?? "en").trim();
 const GRAPH = Deno.env.get("WA_GRAPH_VERSION") ?? "v21.0";
 
 const fail = (code: number, message: string) =>
   new Response(JSON.stringify({ error: { http_code: code, message } }), { status: code, headers: { "Content-Type": "application/json" } });
 
 Deno.serve(async (req) => {
-  if (!HOOK_SECRET || !WA_TOKEN || !WA_PHONE_ID) return fail(500, "WhatsApp OTP secrets are not configured");
+  if (!HOOK_SECRET || !WA_TOKEN || !WA_PHONE_ID) {
+    console.error("Missing secrets", { hook: !!HOOK_SECRET, token: !!WA_TOKEN, phoneId: !!WA_PHONE_ID });
+    return fail(500, "WhatsApp OTP secrets are not configured");
+  }
   const payload = await req.text();
   let user: { phone?: string }, sms: { otp?: string };
   try {
     ({ user, sms } = new Webhook(HOOK_SECRET).verify(payload, Object.fromEntries(req.headers)) as any);
-  } catch (_e) {
+  } catch (e) {
+    console.error("Hook signature verify failed:", String(e), "secretLen:", HOOK_SECRET.length);
     return fail(401, "Invalid hook signature");
   }
   const to = String(user?.phone ?? "").replace(/\D/g, "");   // WhatsApp wants digits only: 919876543210

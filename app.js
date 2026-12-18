@@ -1,4 +1,4 @@
-import { supabase, supabaseConfigured, signInWithGoogle, signInWithFacebook, handleNativeAuthUrl, sendPhoneOtp, verifyPhoneOtp } from "./supabase.js";
+import { supabase, supabaseConfigured, signInWithGoogle, signInWithFacebook, handleNativeAuthUrl, sendPhoneOtp, verifyPhoneOtp, startPhoneLink, verifyPhoneLink } from "./supabase.js";
 import { importGedcomFile, treeToGedcom } from "./gedcom.js";
 import { webPushSupported, webPushPermission, getWebPushToken, requestWebPush } from "./webpush.js";
 
@@ -656,12 +656,211 @@ function renderLogin() {
 }
 async function googleLogin() { try { await signInWithGoogle(); } catch(e) { toast(e.message); } }
 async function facebookLogin() { try { await signInWithFacebook(); } catch(e) { toast(e.message); } }
-async function phoneLogin() {
-  if (!supabase) return toast('Supabase is not configured');
-  let phone = (prompt('WhatsApp number daalo (10 digit ya country code ke saath, e.g. 98XXXXXXXX / +9198XXXXXXXX)') || '').replace(/[\s-]/g, ''); if (!phone) return;
-  if (/^\d{10}$/.test(phone)) phone = '+91' + phone; else if (/^91\d{10}$/.test(phone)) phone = '+' + phone;
-  try { await sendPhoneOtp(phone); const otp = prompt('OTP aapke WhatsApp par bheja gaya hai. Yahan daalo:'); if (!otp) return; await verifyPhoneOtp(phone, otp.trim()); await bootAuthenticatedApp(); } catch(e) { toast(e.message); }
+/* ---------------- simple "I'm not a bot" check (math question) ----------------
+   Client-side only: it stops casual spam clicks that would send paid WhatsApp messages.
+   For real bot protection later, switch on Cloudflare Turnstile in Supabase > Auth > Attack Protection. */
+const captchas = {};
+function newCaptcha(id) {
+  const a = 2 + Math.floor(Math.random() * 8), b = 1 + Math.floor(Math.random() * 8);
+  const plus = Math.random() > 0.35;
+  captchas[id] = plus ? { q: `${a} + ${b}`, a: a + b } : { q: `${Math.max(a, b)} − ${Math.min(a, b)}`, a: Math.abs(a - b) };
+  const q = document.getElementById(id + "Q"); if (q) q.textContent = captchas[id].q + " = ?";
+  const i = document.getElementById(id + "A"); if (i) i.value = "";
 }
+function captchaHTML(id) {
+  return `<div class="field"><label>Security check: <b id="${id}Q" style="letter-spacing:.5px"></b></label>
+    <div style="display:flex;gap:8px"><input id="${id}A" inputmode="numeric" maxlength="3" placeholder="Answer" autocomplete="off" style="flex:1"><button type="button" class="ghost" aria-label="New question" onclick="newCaptcha('${id}')">↻</button></div>
+    <input id="${id}H" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:0;height:0;opacity:0"></div>`;
+}
+function captchaOk(id) {
+  const hp = document.getElementById(id + "H"); if (hp && hp.value) return false; // hidden field: bots fill it, people do not
+  const v = (document.getElementById(id + "A")?.value || "").trim(), c = captchas[id];
+  return !!c && v !== "" && Number(v) === c.a;
+}
+
+/* ---------------- WhatsApp OTP login (in-page, no browser prompt()) ---------------- */
+function normPhone(raw) {
+  let s = String(raw || "").replace(/[\s\-().]/g, "");
+  if (/^\+\d{11,15}$/.test(s)) return s;
+  if (/^91\d{10}$/.test(s)) return "+" + s;
+  if (/^0?\d{10}$/.test(s)) { s = s.replace(/^0/, ""); return /^[6-9]/.test(s) ? "+91" + s : null; }
+  return null;
+}
+function friendlyOtpError(e) {
+  const m = String(e?.message || e || "");
+  if (/rate limit|too many|only request this after/i.test(m)) return "Bahut zyada try ho gaye. Thodi der baad dobara try karo.";
+  if (/expired|invalid/i.test(m) && /token|otp|code/i.test(m)) return "OTP galat ya expire ho gaya. Naya OTP mangwao.";
+  if (/hook|sms|whatsapp/i.test(m)) return "WhatsApp par OTP nahi bhej paaye. Thodi der baad dobara try karo.";
+  return m;
+}
+let otpCooldownUntil = 0, otpTick = null;
+const phoneFlow = { phone: null };
+function otpCooldownStart(btnId, label) {
+  otpCooldownUntil = Date.now() + 30000;
+  clearInterval(otpTick);
+  const paint = () => {
+    const b = document.getElementById(btnId); if (!b) { clearInterval(otpTick); return; }
+    const s = Math.ceil((otpCooldownUntil - Date.now()) / 1000);
+    if (s > 0) { b.disabled = true; b.textContent = `${label} (${s}s)`; } else { b.disabled = false; b.textContent = label; clearInterval(otpTick); }
+  };
+  paint(); otpTick = setInterval(paint, 500);
+}
+function openPhoneLogin() {
+  if (!supabase) return toast("Supabase is not configured");
+  closePhoneLogin();
+  const m = document.createElement("div");
+  m.id = "phoneLoginModal"; m.className = "modal-overlay";
+  m.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" style="max-width:420px">
+    <div class="modal-head"><h3>📱 WhatsApp OTP login</h3><button type="button" class="ghost" aria-label="Close" onclick="closePhoneLogin()">✕</button></div>
+    <div class="form modal-body">
+      <div id="plStep1">
+        <p class="muted" style="font-size:13px;margin:0 0 8px">Apna WhatsApp number daalo, us par OTP aayega.</p>
+        <div class="field"><label>WhatsApp number</label><input id="plPhone" type="tel" inputmode="tel" placeholder="98XXXXXXXX  (ya +country code)" autocomplete="tel" onkeydown="if(event.key==='Enter'){event.preventDefault();plSend()}"></div>
+        ${captchaHTML("plCap")}
+        <button type="button" id="plSendBtn" class="primary full" onclick="plSend()">Send OTP</button>
+      </div>
+      <div id="plStep2" style="display:none">
+        <p class="muted" style="font-size:13px;margin:0 0 8px">OTP <b id="plShown"></b> par WhatsApp se bheja gaya hai.</p>
+        <div class="field"><label>6 digit OTP</label><input id="plOtp" type="text" inputmode="numeric" maxlength="8" placeholder="______" autocomplete="one-time-code" onkeydown="if(event.key==='Enter'){event.preventDefault();plVerify()}"></div>
+        <button type="button" id="plVerifyBtn" class="primary full" onclick="plVerify()">Verify &amp; login</button>
+        <div style="display:flex;gap:8px;margin-top:8px"><button type="button" id="plResendBtn" class="ghost" style="flex:1" onclick="plResend()">Resend OTP</button><button type="button" class="ghost" style="flex:1" onclick="plBack()">Number badlein</button></div>
+      </div>
+    </div></div>`;
+  document.body.appendChild(m);
+  newCaptcha("plCap");
+  document.getElementById("plPhone")?.focus();
+}
+function closePhoneLogin() { clearInterval(otpTick); document.getElementById("phoneLoginModal")?.remove(); }
+async function plSend() {
+  const phone = normPhone(document.getElementById("plPhone")?.value);
+  if (!phone) return toast("Sahi WhatsApp number daalo (10 digit)");
+  if (!captchaOk("plCap")) { toast("Security check ka jawab galat hai"); newCaptcha("plCap"); return; }
+  const wait = Math.ceil((otpCooldownUntil - Date.now()) / 1000);
+  if (wait > 0) return toast(`${wait} second baad dobara try karo`);
+  const b = document.getElementById("plSendBtn"); if (b) { b.disabled = true; b.textContent = "Sending…"; }
+  try {
+    await sendPhoneOtp(phone);
+    phoneFlow.phone = phone;
+    document.getElementById("plStep1").style.display = "none";
+    document.getElementById("plStep2").style.display = "";
+    document.getElementById("plShown").textContent = phone.slice(0, -6).replace(/\d/g, "•") + phone.slice(-4);
+    document.getElementById("plOtp")?.focus();
+    otpCooldownStart("plResendBtn", "Resend OTP");
+  } catch (e) { toast(friendlyOtpError(e)); newCaptcha("plCap"); }
+  finally { const b2 = document.getElementById("plSendBtn"); if (b2) { b2.disabled = false; b2.textContent = "Send OTP"; } }
+}
+async function plResend() {
+  if (!phoneFlow.phone || Date.now() < otpCooldownUntil) return;
+  try { await sendPhoneOtp(phoneFlow.phone); toast("OTP dobara bheja gaya"); otpCooldownStart("plResendBtn", "Resend OTP"); }
+  catch (e) { toast(friendlyOtpError(e)); }
+}
+function plBack() {
+  document.getElementById("plStep2").style.display = "none";
+  document.getElementById("plStep1").style.display = "";
+  newCaptcha("plCap");
+}
+async function plVerify() {
+  const token = (document.getElementById("plOtp")?.value || "").replace(/\D/g, "");
+  if (token.length < 4) return toast("OTP daalo");
+  const b = document.getElementById("plVerifyBtn"); if (b) { b.disabled = true; b.textContent = "Checking…"; }
+  try { await verifyPhoneOtp(phoneFlow.phone, token); closePhoneLogin(); await bootAuthenticatedApp(); }
+  catch (e) { toast(friendlyOtpError(e)); const b2 = document.getElementById("plVerifyBtn"); if (b2) { b2.disabled = false; b2.textContent = "Verify & login"; } }
+}
+function phoneLogin() { openPhoneLogin(); }
+
+/* ---------------- link a WhatsApp number to an account made with Google/email ----------------
+   Logged in with Google -> Profile -> "Link WhatsApp login". After this, WhatsApp OTP opens the SAME profile. */
+function openLinkPhone(id) {
+  const p = personById(id);
+  if (!p || !p.me) { toast("Ye sirf aapke apne profile ke liye hai"); return; }
+  profileModalOrigin = "edit"; profileModalLocked = true;
+  const guess = String(p.mobile || "").replace(/\D/g, "").slice(-10);
+  profileModalShell(`<div class="modal-head"><h3>📱 Link WhatsApp login</h3><button type="button" class="ghost" aria-label="Close" onclick="closeEditProfile()">✕</button></div>
+    <div class="form modal-body">
+      <div id="lpStep1">
+        <p class="muted" style="font-size:13px;margin:0 0 8px">Is number ko apne account se jodo. Phir WhatsApp OTP se login karne par <b>yahi profile</b> khulega, naya nahi banega.</p>
+        <div class="field"><label>WhatsApp number</label><input id="lpPhone" type="tel" inputmode="tel" value="${esc(guess)}" placeholder="98XXXXXXXX"></div>
+        ${captchaHTML("lpCap")}
+        <button type="button" id="lpSendBtn" class="primary full" onclick="lpSend()">Send OTP</button>
+      </div>
+      <div id="lpStep2" style="display:none">
+        <p class="muted" style="font-size:13px;margin:0 0 8px">OTP aapke WhatsApp par bheja gaya hai.</p>
+        <div class="field"><label>6 digit OTP</label><input id="lpOtp" type="text" inputmode="numeric" maxlength="8" placeholder="______" autocomplete="one-time-code"></div>
+        <button type="button" id="lpVerifyBtn" class="primary full" onclick="lpVerify()">Verify &amp; link</button>
+      </div>
+    </div>
+    <div class="actions modal-foot"><button type="button" class="ghost" onclick="closeEditProfile()">Cancel</button></div>`);
+  newCaptcha("lpCap");
+}
+async function lpSend() {
+  const phone = normPhone(document.getElementById("lpPhone")?.value);
+  if (!phone) return toast("Sahi WhatsApp number daalo (10 digit)");
+  if (!captchaOk("lpCap")) { toast("Security check ka jawab galat hai"); newCaptcha("lpCap"); return; }
+  const wait = Math.ceil((otpCooldownUntil - Date.now()) / 1000);
+  if (wait > 0) return toast(`${wait} second baad dobara try karo`);
+  const b = document.getElementById("lpSendBtn"); if (b) { b.disabled = true; b.textContent = "Sending…"; }
+  try {
+    await startPhoneLink(phone);
+    phoneFlow.link = phone; otpCooldownUntil = Date.now() + 30000;
+    document.getElementById("lpStep1").style.display = "none";
+    document.getElementById("lpStep2").style.display = "";
+    document.getElementById("lpOtp")?.focus();
+  } catch (e) {
+    const taken = e?.code === "phone_exists" || /already (been )?registered|already exists|already in use/i.test(e?.message || "");
+    toast(taken ? "Ye number pehle se kisi aur (khali) account me juda hai. Support ko ticket bhejo, wo hata denge." : friendlyOtpError(e));
+    newCaptcha("lpCap");
+  } finally { const b2 = document.getElementById("lpSendBtn"); if (b2) { b2.disabled = false; b2.textContent = "Send OTP"; } }
+}
+async function lpVerify() {
+  const token = (document.getElementById("lpOtp")?.value || "").replace(/\D/g, "");
+  if (token.length < 4) return toast("OTP daalo");
+  try {
+    const data = await verifyPhoneLink(phoneFlow.link, token);
+    if (data?.user) currentUser = data.user;
+    try { await supabase.from("profiles").update({ phone: phoneFlow.link.replace(/\D/g, "") }).eq("id", currentUser.id); } catch (e) { console.warn("profile phone sync failed", e); }
+    toast("WhatsApp login link ho gaya ✅");
+    closeEditProfile(); render();
+  } catch (e) { toast(friendlyOtpError(e)); }
+}
+
+/* ---------------- OTP login must not silently create a 2nd profile ----------------
+   If this verified number is already written on a profile made with Google/email, stop and ask first. */
+let skipPhoneConflict = false;
+async function phoneConflictStep(user) {
+  if (skipPhoneConflict || !user?.phone) return false;
+  const { data: mine, error } = await supabase.from("persons").select("id").eq("claimed_by", user.id).limit(1);
+  if (error || (mine && mine.length)) return false; // already has its own profile
+  let rows = [];
+  try { const r = await supabase.rpc("my_phone_conflict"); rows = r.error ? [] : (r.data || []); } catch (e) { logErr("my_phone_conflict", e); }
+  if (!rows.length) return false;
+  renderPhoneConflict(rows[0]);
+  return true;
+}
+function phoneConflictVia(r) { return r.login_provider === "google" ? "Google" : r.login_provider === "facebook" ? "Facebook" : "email"; }
+function renderPhoneConflict(r) {
+  const via = phoneConflictVia(r);
+  window.__phoneConflict = r;
+  document.getElementById("app").innerHTML = `<main class="login"><section class="login-card" style="max-width:520px">
+    <div class="eyebrow">Ek minute</div>
+    <h1 style="font-size:26px">Is number ka profile pehle se bana hai</h1>
+    <p class="muted">Is mobile number wala profile <b>${esc(r.full_name)}</b>${r.person_code ? ` (${esc(r.person_code)})` : ""} pehle se maujood hai, jo <b>${esc(via)}</b> login${r.masked_email ? ` (${esc(r.masked_email)})` : ""} se bana tha. Abhi naya profile banaoge to aapka purana tree alag reh jayega.</p>
+    <div class="card" style="margin:12px 0"><b>Kya karein:</b><br><span class="muted" style="font-size:13px">1) ${esc(via)} se login karo &nbsp; 2) Profile me <b>📱 Link WhatsApp login</b> dabao &nbsp; 3) Uske baad WhatsApp OTP se bhi wahi profile khulega.</span></div>
+    <button class="primary full" onclick="useExistingLogin()">Wo mera hai — ${esc(via)} se login karunga</button>
+    <button class="ghost full" style="margin-top:8px" onclick="forceNewPhoneProfile()">Ye mera profile nahi hai — naya profile banao</button>
+    <button class="ghost full" style="margin-top:8px" onclick="logout()">Logout</button>
+  </section></main>`;
+}
+async function useExistingLogin() {
+  const via = phoneConflictVia(window.__phoneConflict || {});
+  try { await supabase.rpc("discard_empty_phone_account"); } catch (e) { logErr("discard_empty_phone_account", e); } // frees this number so it can be linked to the old account
+  await logout();
+  alert(`${via} se login karo. Phir Profile me "Link WhatsApp login" dabao. Uske baad WhatsApp OTP se bhi wahi purana profile khulega.`);
+}
+function forceNewPhoneProfile() {
+  if (!confirm("Pakka? Is number se naya alag profile banega aur purana tree isse juda nahi hoga.")) return;
+  skipPhoneConflict = true; bootAuthenticatedApp();
+}
+
 /* Light / dark theme: remembered in this browser; first visit follows the device setting. */
 function currentTheme() { return document.documentElement.dataset.theme === "dark" ? "dark" : "light"; }
 function royalOn() { try { return localStorage.getItem("ft-royal") !== "0"; } catch (e) { return true; } }
@@ -747,7 +946,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("mess
   if (m.type === "ft-push") { toast("🔔 " + (m.title || "Naya notification") + (m.body ? " — " + m.body : "")); try { pollNotifications(); } catch (_) {} }
   if (m.type === "ft-open" && m.page) { try { go(m.page); } catch (_) {} }
 });
-async function logout() { await removeDeviceToken(); skipClaimSearch = false; if (supabase) await supabase.auth.signOut(); loggedIn = false; currentUser = null; state = { account: {}, people: [], relationships: [], connections: [], mergeRequests: [], events: [], posts: [], tickets: [], audit: [], treeId: null, joined: null }; location.hash = 'home'; render(); }
+async function logout() { await removeDeviceToken(); skipClaimSearch = false; skipPhoneConflict = false; if (supabase) await supabase.auth.signOut(); loggedIn = false; currentUser = null; state = { account: {}, people: [], relationships: [], connections: [], mergeRequests: [], events: [], posts: [], tickets: [], audit: [], treeId: null, joined: null }; location.hash = 'home'; render(); }
 
 /* ---------------- Notifications (🔔 in the header) ----------------
    Counts everything that waits for me: people asking to join the tree, profile-claim requests, "add you to my tree" requests,
@@ -3379,7 +3578,7 @@ function detailRowsHTML(p) {
 function personDetailsCard(p) {
   return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
       <h3 style="margin:0">Personal details</h3>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${p.me ? `<button class="secondary" onclick="openChangeEmail('${esc(p.id)}')">✉️ Change email</button>` : ""}${p.me && supabase && personTreeRole(p) !== "owner" ? `<button class="secondary" onclick="openTransferProfile('${esc(p.id)}')">🔁 Transfer profile</button>` : ""}${p.me ? `<button class="danger" onclick="openDeleteMyProfile()">🗑 Delete my profile</button>` : ""}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${p.me ? `<button class="secondary" onclick="openChangeEmail('${esc(p.id)}')">✉️ Change email</button>` : ""}${p.me && supabase && currentUser && !currentUser.phone ? `<button class="secondary" onclick="openLinkPhone('${esc(p.id)}')">📱 Link WhatsApp login</button>` : ""}${p.me && supabase && personTreeRole(p) !== "owner" ? `<button class="secondary" onclick="openTransferProfile('${esc(p.id)}')">🔁 Transfer profile</button>` : ""}${p.me ? `<button class="danger" onclick="openDeleteMyProfile()">🗑 Delete my profile</button>` : ""}</div>
     </div>
     ${detailRowsHTML(p)}
   </div>`;
@@ -5590,7 +5789,7 @@ Object.assign(window, {
   acceptConnection, addRelative, approveMerge, centerTree, changePhoto, compareMerge, mergeSelectedGroups, mergePickSearch, mergePickChoose, mergePickKey,
   createPerson, createTicket, facebookLogin, findPerson, findRelation, go, googleLogin,
   invite, likePost, logout, openAddRelative, openProfile, openTicket,
-  phoneLogin, pickAddRelativePhoto, publishPost, requestMerge, resolveTicket,
+  phoneLogin, openPhoneLogin, closePhoneLogin, plSend, plResend, plBack, plVerify, newCaptcha, openLinkPhone, lpSend, lpVerify, useExistingLogin, forceNewPhoneProfile, pickAddRelativePhoto, publishPost, requestMerge, resolveTicket,
   reviewItem, saveAddRelative, sendReply, shareId, toast, treeFocusMe,
   treeReset, treeZoom, treeFit, toggleTreeExpand, treeSearch, treeSearchInput, treeSearchKey, treeSearchPick, setTreeRole,
   openTransferProfile, closeTransferModal, copyTransferCode, cancelTransferProfile, redeemTransferCode,
@@ -5642,6 +5841,7 @@ async function bootOnce() {
     await ensureProfileAndTree(user);
     await resolveJoinState(user);
     if (!state.joined && await showPendingInvite(user)) return;
+    if (!state.joined && await phoneConflictStep(user)) return;
     if (!state.joined && await needsClaimStep(user)) { await renderClaimStep(); return; }
     await loadProductionState(user);
     render();

@@ -68,3 +68,18 @@ export async function verifyPhoneOtp(phone, token) {
   if (error) throw error
   return data
 }
+
+// Link a phone number to the account you are ALREADY logged in with (Google/email),
+// so that WhatsApp OTP login later opens the same profile instead of creating a new one.
+export async function startPhoneLink(phone) {
+  if (!supabase) throw new Error('Supabase is not configured')
+  const { error } = await supabase.auth.updateUser({ phone })
+  if (error) throw error
+}
+
+export async function verifyPhoneLink(phone, token) {
+  if (!supabase) throw new Error('Supabase is not configured')
+  const { data, error } = await supabase.auth.verifyOtp({ phone, token, type: 'phone_change' })
+  if (error) throw error
+  return data
+}
