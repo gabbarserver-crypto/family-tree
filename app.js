@@ -922,7 +922,7 @@ async function removeDeviceToken() {
   }
 }
 /* ---------------- Web push (Chrome / installed PWA) via Firebase Cloud Messaging ----------------
-   Needs firebase-config.js filled in (see docs/SCHEDULED_PUSH_SETUP.md). The browser asks permission only after the user
+   Needs firebase-config.js filled in (see SCHEDULED_PUSH_SETUP.md). The browser asks permission only after the user
    taps the button in the 🔔 sheet; once granted, the token is silently refreshed at every login. */
 let webPushToken = null;
 async function initWebPush() {
@@ -6141,13 +6141,17 @@ async function rejectClaim(requestId) {
 }
 
 async function ensureProfileAndTree(user) {
-  let { data: profile, error } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  const [profRes, treeRes] = await Promise.all([ // read both at once; each is created below only if missing
+    supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
+    supabase.from('family_trees').select('*').eq('owner_id', user.id).order('created_at').limit(1).maybeSingle()
+  ]);
+  let profile = profRes.data, error = profRes.error;
   if (error) throw error;
   if (!profile) {
     const { data, error: pe } = await supabase.from('profiles').insert({ id: user.id, display_name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Family Member', email: user.email || null, phone: user.phone || null }).select().single();
     if (pe) throw pe; profile = data;
   }
-  let { data: tree, error: te } = await supabase.from('family_trees').select('*').eq('owner_id', user.id).order('created_at').limit(1).maybeSingle();
+  let tree = treeRes.data; const te = treeRes.error;
   if (te) throw te;
   if (!tree) { const { data: nt, error: ne } = await supabase.from('family_trees').insert({ name: (profile.display_name || 'My') + " Family Tree", owner_id: user.id }).select().single(); if (ne) throw ne; tree = nt; }
   state.account = { name: profile.display_name || 'Family Member', email: profile.email || user.email || '', role: 'member', profileId: user.id };
@@ -6184,6 +6188,23 @@ async function loadProductionState(user) {
   treeViewing = null;
   if (state.joined) return loadJoinedState(user);
   const treeId = state.treeId;
+  // Everything below that does not depend on the member list starts NOW, in parallel (was: one after another).
+  const pre = Promise.all([
+    supabase.from('posts').select('*').eq('tree_id', treeId).order('created_at',{ascending:false}).limit(100),
+    supabase.from('events').select('*').eq('tree_id', treeId).order('event_date').limit(100),
+    supabase.from('merge_requests').select('*').order('created_at',{ascending:false}).limit(100),
+    supabase.from('connection_requests').select('*').eq('tree_id', treeId).order('created_at',{ascending:false}),
+    supabase.from('support_staff').select('profile_id').eq('profile_id', user.id).eq('active',true).maybeSingle(),
+    supabase.from('admin_roles').select('role').eq('profile_id', user.id).limit(1).maybeSingle(),
+    supabase.from('relationships').select('*').eq('tree_id', treeId),
+    Promise.resolve(supabase.rpc('family_one_hop', { p_tree_id: treeId })).catch(e => ({ data: null, error: e })),
+    Promise.resolve(supabase.rpc('my_incoming_claims')).catch(() => ({ error: true })),
+    Promise.resolve(supabase.rpc('my_incoming_connections')).catch(() => ({ error: true })),
+    Promise.resolve(supabase.rpc('my_incoming_join_requests')).catch(() => ({ error: true })),
+    loadSupportTickets(user).catch(e => { logErr('loadSupportTickets', e); state.tickets = []; }),
+    loadAdminNotes(user)
+  ]);
+  pre.catch(() => {}); // errors are re-thrown where the results are used below
   const { data: members, error: me } = await supabase.from('tree_members').select('person_id, role').eq('tree_id', treeId); if (me) throw me;
   const memberIds = (members || []).map(x => x.person_id);
   const memberRoleById = Object.fromEntries((members || []).map(x => [x.person_id, x.role]));
@@ -6201,9 +6222,10 @@ async function loadProductionState(user) {
     }
   }
   // Relatives linked from OTHER trees (e.g. a child added by the spouse in their own tree) - one hop only, read-only here.
+  const [postsR, eventsR, mergesR, connsR, staffR, adminR, relR, extR, icR, incR, ijR] = await pre;
   let extRels = [];
   try {
-    const { data: ext, error: xe } = await supabase.rpc('family_one_hop', { p_tree_id: treeId });
+    const { data: ext, error: xe } = extR;
     if (!xe && ext) {
       const have = new Set(people.map(p => p.id));
       (ext.persons || []).forEach(p => { if (!have.has(p.id) && !(p.details && p.details.deleted)) { people.push({ ...p, __external: true }); have.add(p.id); } });
@@ -6211,13 +6233,13 @@ async function loadProductionState(user) {
     }
   } catch (e) { console.warn('family_one_hop unavailable', e); }
   const ids = people.map(p => p.id);
-  let relationships=[]; if (ids.length) { const { data, error } = await supabase.from('relationships').select('*').eq('tree_id', treeId); if (error) throw error; relationships=[...(data||[]), ...extRels.filter(x => !(data||[]).some(d => d.id === x.id))].filter(r=>{ if (r.status==='removed') { removedEdgeKeys.add(edgeKey(r.person_a_id, r.person_b_id, r.relationship_type)); return false; } return ids.includes(r.person_a_id) && ids.includes(r.person_b_id); }).map(r=>({id:r.id,from:r.person_a_id,to:r.person_b_id,type:r.relationship_type,status:r.status,tree_id:r.tree_id})); }
-  const { data: posts, error: postErr } = await supabase.from('posts').select('*').eq('tree_id', treeId).order('created_at',{ascending:false}).limit(100); if (postErr) throw postErr;
-  const { data: events, error: eventErr } = await supabase.from('events').select('*').eq('tree_id', treeId).order('event_date').limit(100); if (eventErr) throw eventErr;
-  const { data: merges, error: mergeErr } = await supabase.from('merge_requests').select('*').order('created_at',{ascending:false}).limit(100); if (mergeErr) throw mergeErr;
-  const { data: conns, error: connErr } = await supabase.from('connection_requests').select('*').eq('tree_id', treeId).order('created_at',{ascending:false}); if (connErr) throw connErr;
-  const staff = await supabase.from('support_staff').select('profile_id').eq('profile_id', user.id).eq('active',true).maybeSingle();
-  const admin = await supabase.from('admin_roles').select('role').eq('profile_id', user.id).limit(1).maybeSingle();
+  let relationships=[]; if (ids.length) { const { data, error } = relR; if (error) throw error; relationships=[...(data||[]), ...extRels.filter(x => !(data||[]).some(d => d.id === x.id))].filter(r=>{ if (r.status==='removed') { removedEdgeKeys.add(edgeKey(r.person_a_id, r.person_b_id, r.relationship_type)); return false; } return ids.includes(r.person_a_id) && ids.includes(r.person_b_id); }).map(r=>({id:r.id,from:r.person_a_id,to:r.person_b_id,type:r.relationship_type,status:r.status,tree_id:r.tree_id})); }
+  const { data: posts, error: postErr } = postsR; if (postErr) throw postErr;
+  const { data: events, error: eventErr } = eventsR; if (eventErr) throw eventErr;
+  const { data: merges, error: mergeErr } = mergesR; if (mergeErr) throw mergeErr;
+  const { data: conns, error: connErr } = connsR; if (connErr) throw connErr;
+  const staff = staffR;
+  const admin = adminR;
   state.account.role = admin.data?.role || (staff.data ? 'support' : 'member');
   if (state.account.role !== 'member') startSupportPoll();
   const peopleById = Object.fromEntries(people.map(p=>[p.id,p]));
@@ -6238,13 +6260,11 @@ async function loadProductionState(user) {
   state.events=(events||[]).map(e=>({id:e.id,emoji:'🎉',title:e.title,sub:e.event_date + ' · ' + e.event_type,date:e.event_date,type:e.event_type}));
   state.mergeRequests=(merges||[]).map(r=>({id:r.id,a:peopleById[r.source_person_id]?.full_name||r.source_person_id,b:peopleById[r.target_person_id]?.full_name||r.target_person_id,keptId:r.target_person_id,removedId:r.source_person_id,status:r.status==='completed'?'Merged':'Pending'}));
   state.connections=(conns||[]).map(c=>({id:c.id,name:peopleById[c.person_id]?.full_name||'Family member',relation:peopleById[c.person_id]?deriveRelationship(people.find(p=>p.claimed_by===user.id)?.id,c.person_id).label:'Family member',status:c.status==='approved'?'connected':'pending',requestId:c.id}));
-  await loadSupportTickets(user);
   if (isStaff()) { const w = state.tickets.filter(t => t.needsReply).length; if (w) setTimeout(() => toast(`${w} support ticket(s) reply ka intezaar kar rahe hain`), 1200); }
   activeTicketId=state.tickets[0]?.id||null;
-  try { const ic = await supabase.rpc('my_incoming_claims'); state.incomingClaims = ic.error ? [] : (ic.data || []); } catch (e) { state.incomingClaims = []; }
-  try { const inc = await supabase.rpc('my_incoming_connections'); state.incoming = inc.error ? [] : (inc.data || []); } catch (e) { state.incoming = []; }
-  try { const ij = await supabase.rpc('my_incoming_join_requests'); state.incomingJoins = ij.error ? [] : (ij.data || []); } catch (e) { state.incomingJoins = []; }
-  await loadAdminNotes(user);
+  state.incomingClaims = icR.error ? [] : (icR.data || []);
+  state.incoming = incR.error ? [] : (incR.data || []);
+  state.incomingJoins = ijR.error ? [] : (ijR.data || []);
   markPersonsPersisted();
   startNotifPoll();
   initNativePush();
