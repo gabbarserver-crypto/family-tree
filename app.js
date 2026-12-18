@@ -656,6 +656,13 @@ function renderLogin() {
 }
 async function googleLogin() { try { await signInWithGoogle(); } catch(e) { toast(e.message); } }
 async function facebookLogin() { try { await signInWithFacebook(); } catch(e) { toast(e.message); } }
+/* "Signing you in..." screen: shown while the session is being loaded, so the login page never flashes after a successful login. */
+function showBootLoader() {
+  const app = document.getElementById("app"); if (!app) return;
+  app.innerHTML = '<div id="bootLoader" style="min-height:100vh;display:grid;place-items:center;font-family:var(--font-body);color:var(--ink-soft)"><div style="text-align:center"><img src="/assets/logo.png" alt="" style="width:64px;height:64px;object-fit:contain;opacity:.9"><div style="margin-top:10px">Signing you in…</div></div></div>';
+}
+function hasStoredSession() { try { return Object.keys(localStorage).some(k => /^sb-.+-auth-token$/.test(k)); } catch (e) { return false; } }
+
 /* ---------------- simple "I'm not a bot" check (math question) ----------------
    Client-side only: it stops casual spam clicks that would send paid WhatsApp messages.
    For real bot protection later, switch on Cloudflare Turnstile in Supabase > Auth > Attack Protection. */
@@ -763,7 +770,7 @@ async function plVerify() {
   const token = (document.getElementById("plOtp")?.value || "").replace(/\D/g, "");
   if (token.length < 4) return toast("OTP daalo");
   const b = document.getElementById("plVerifyBtn"); if (b) { b.disabled = true; b.textContent = "Checking…"; }
-  try { await verifyPhoneOtp(phoneFlow.phone, token); closePhoneLogin(); await bootAuthenticatedApp(); }
+  try { await verifyPhoneOtp(phoneFlow.phone, token); closePhoneLogin(); showBootLoader(); setTimeout(() => { if (!loggedIn && !bootRunning) bootAuthenticatedApp(); }, 1500); }
   catch (e) { toast(friendlyOtpError(e)); const b2 = document.getElementById("plVerifyBtn"); if (b2) { b2.disabled = false; b2.textContent = "Verify & login"; } }
 }
 function phoneLogin() { openPhoneLogin(); }
@@ -915,7 +922,7 @@ async function removeDeviceToken() {
   }
 }
 /* ---------------- Web push (Chrome / installed PWA) via Firebase Cloud Messaging ----------------
-   Needs firebase-config.js filled in (see SCHEDULED_PUSH_SETUP.md). The browser asks permission only after the user
+   Needs firebase-config.js filled in (see docs/SCHEDULED_PUSH_SETUP.md). The browser asks permission only after the user
    taps the button in the 🔔 sheet; once granted, the token is silently refreshed at every login. */
 let webPushToken = null;
 async function initWebPush() {
@@ -1046,7 +1053,7 @@ function topCenterHTML(page) {
   return `<div class="topbar-center"><span class="top-title">${treeViewing ? esc(treeViewing.ownerName) + "'s Family Tree" : "My Family Tree"}</span>${search}${page === "tree" ? treeStyleSwitchHTML() : `<div class="view-switch"><button class="${page === "wall" ? "active" : ""}" onclick="go('wall')">Family Wall</button><button class="${page === "events" ? "active" : ""}" onclick="go('events')">📅 Events</button><button type="button" onclick="openChatSheet()">💬 Chat<span class="dm-badge" hidden></span></button></div>`}</div>`;
 }
 function render() {
-  if (!loggedIn) { renderLogin(); return; }
+  if (!loggedIn) { if (bootRunning) { showBootLoader(); return; } renderLogin(); return; }
   let page = (location.hash || "#home").slice(1);
   if (page === "chat") { history.replaceState(null, "", "#wall"); page = "wall"; setTimeout(openChatSheet, 0); }   // old #chat links: Wall + chat sheet
   if (treeViewing && page !== "tree" && page !== "profile") exitTreeView(false);
@@ -5823,10 +5830,7 @@ async function bootAuthenticatedApp() {
 async function bootOnce() {
   if (!supabase) { renderLogin(); return; }
   const returningFromLogin = /[?&#](code|access_token|refresh_token)=/.test(location.search + location.hash);
-  if (returningFromLogin && !loggedIn) {
-    const app = document.getElementById("app");
-    if (app) app.innerHTML = '<div style="min-height:100vh;display:grid;place-items:center;font-family:var(--font-body);color:var(--ink-soft)">Signing you in…</div>';
-  }
+  if (!loggedIn && (returningFromLogin || hasStoredSession())) showBootLoader();
   const { data: sdata } = await supabase.auth.getSession(); // waits until the OAuth redirect has been processed
   let user = sdata?.session?.user || null;
   if (user) {
@@ -6250,7 +6254,7 @@ async function loadProductionState(user) {
 }
 
 supabase?.auth.onAuthStateChange((event, session) => {
-  if (event === 'SIGNED_OUT') { loggedIn = false; render(); return; }
+  if (event === 'SIGNED_OUT') { loggedIn = false; renderLogin(); return; }
   if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user) {
     // boot only when we are not already logged in as this user (SIGNED_IN also fires on tab refocus)
     if (!(loggedIn && currentUser?.id === session.user.id)) setTimeout(bootAuthenticatedApp, 0);

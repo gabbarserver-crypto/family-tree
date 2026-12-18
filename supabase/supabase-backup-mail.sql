@@ -2,7 +2,7 @@
 -- Automatic backup e-mail: once a day the tree owner + all tree admins get an e-mail with a backup file attached
 -- AND the list of changes since the last backup. If nothing changed (no edits, no deletes), NO mail is sent.
 -- Run once in the Supabase SQL editor (needs supabase-edit-log.sql and supabase-trash.sql first).
--- Then follow ANDROID/BACKUP steps in BACKUP_MAIL_SETUP.md (Edge Function + Resend key + daily schedule).
+-- Then follow ANDROID/BACKUP steps in docs/BACKUP_MAIL_SETUP.md (Edge Function + Resend key + daily schedule).
 -- =====================================================================================
 create table if not exists public.tree_backup_state (
   tree_id      uuid primary key,

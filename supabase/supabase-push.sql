@@ -4,7 +4,7 @@
 -- 2) notify_user(): asks the "send-push" Edge Function to deliver a push to a user.
 -- 3) Triggers: new direct message, new join request (to tree owner/admins).
 -- Before step 2/3 work you must deploy the Edge Function and run the two "select vault.create_secret"
--- lines at the bottom (see ANDROID_APK_SETUP.md).
+-- lines at the bottom (see docs/ANDROID_APK_SETUP.md).
 -- =====================================================================================
 create extension if not exists pg_net with schema extensions;
 
