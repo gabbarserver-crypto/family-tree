@@ -90,21 +90,24 @@ export const USERNAME_DOMAIN = 'users.1infinity.online'
 export const usernameToEmail = u => `${u}@${USERNAME_DOMAIN}`
 export const isUsernameEmail = e => !!e && String(e).toLowerCase().endsWith('@' + USERNAME_DOMAIN)
 
-export async function signUpUsername(username, password) {
+async function usernameCall(body) {
   if (!supabase) throw new Error('Supabase is not configured')
-  const { data, error } = await supabase.functions.invoke('username-auth', { body: { username, password } })
+  const { data, error } = await supabase.functions.invoke('username-auth', { body })
   if (error) {
     let msg = error.message
     try { const j = await error.context.json(); if (j?.error) msg = j.error } catch (e) {}
     throw new Error(msg)
   }
   if (data?.error) throw new Error(data.error)
+  return data
 }
+export const signUpUsername = (username, password) => usernameCall({ action: 'signup', username, password })
 export async function signInUsername(username, password) {
-  if (!supabase) throw new Error('Supabase is not configured')
-  const { error } = await supabase.auth.signInWithPassword({ email: usernameToEmail(username), password })
+  const d = await usernameCall({ action: 'login', username, password })
+  const { error } = await supabase.auth.setSession({ access_token: d.access_token, refresh_token: d.refresh_token })
   if (error) throw error
 }
+export const setUsername = username => usernameCall({ action: 'set', username })
 export async function signInEmailPassword(email, password) {
   if (!supabase) throw new Error('Supabase is not configured')
   const { error } = await supabase.auth.signInWithPassword({ email, password })

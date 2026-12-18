@@ -1,4 +1,4 @@
-import { supabase, supabaseConfigured, signInWithGoogle, signInWithFacebook, handleNativeAuthUrl, sendPhoneOtp, verifyPhoneOtp, startPhoneLink, verifyPhoneLink, signUpUsername, signInUsername, signInEmailPassword, signUpEmailPassword, signInPhonePassword, setAccountPassword, isUsernameEmail } from "./supabase.js";
+import { supabase, supabaseConfigured, signInWithGoogle, signInWithFacebook, handleNativeAuthUrl, sendPhoneOtp, verifyPhoneOtp, startPhoneLink, verifyPhoneLink, signUpUsername, signInUsername, signInEmailPassword, signUpEmailPassword, signInPhonePassword, setAccountPassword, isUsernameEmail, setUsername } from "./supabase.js";
 import { importGedcomFile, treeToGedcom } from "./gedcom.js";
 import { webPushSupported, webPushPermission, getWebPushToken, requestWebPush } from "./webpush.js";
 
@@ -658,27 +658,19 @@ function renderLogin() {
 /* ---------------- password login: Username / Email (Gmail) / Phone ---------------- */
 const loginUI = { tab: "username", mode: "login" };
 function passwordLoginHTML() {
-  const t = loginUI.tab, signup = loginUI.mode === "signup" && t !== "phone";
-  const tab = (id, label) => `<button type="button" class="${t === id ? "on" : ""}" onclick="setLoginTab('${id}')">${label}</button>`;
-  const idField = t === "username"
-    ? `<div class="field"><label>Username</label><input id="lgUser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. saurabh_sharma" onkeydown="if(event.key==='Enter')submitLogin()"></div>`
-    : t === "email"
-    ? `<div class="field"><label>Email (Gmail)</label><input id="lgEmail" type="email" autocomplete="email" placeholder="name@gmail.com" onkeydown="if(event.key==='Enter')submitLogin()"></div>`
-    : `<div class="field"><label>Phone number</label><input id="lgPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="98XXXXXXXX  (ya +country code)" onkeydown="if(event.key==='Enter')submitLogin()"></div>`;
+  const signup = loginUI.mode === "signup";
   return `<div class="lg-pw">
-    <div class="lg-tabs">${tab("username", "Username")}${tab("email", "Email")}${tab("phone", "Phone")}</div>
-    ${idField}
+    <div class="field"><label>${signup ? "Username ya Email" : "Username / Email / Phone"}</label><input id="lgId" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${signup ? "username ya name@gmail.com" : "username, email ya phone number"}" onkeydown="if(event.key==='Enter')submitLogin()"></div>
     <div class="field"><label>Password</label><input id="lgPass" type="password" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="${signup ? "Kam se kam 8 akshar" : "Password"}" onkeydown="if(event.key==='Enter')submitLogin()"></div>
     ${signup ? `<div class="field"><label>Confirm password</label><input id="lgPass2" type="password" autocomplete="new-password" placeholder="Password dobara" onkeydown="if(event.key==='Enter')submitLogin()"></div>` : ""}
     <button type="button" id="lgBtn" class="primary full" onclick="submitLogin()">${signup ? "Create account" : "Login"}</button>
-    ${t === "phone"
-      ? `<p class="muted lg-note">Pehli baar? Upar <b>WhatsApp OTP</b> se login karo, phir Profile → <b>Set password</b> dabao. Uske baad phone + password se login hoga.</p>`
-      : `<p class="muted lg-note">${signup ? "Pehle se account hai?" : "Naya account?"} <a href="#" onclick="setLoginMode('${signup ? "login" : "signup"}');return false">${signup ? "Login karo" : "Create account"}</a></p>`}
+    <p class="muted lg-note">${signup ? "Pehle se account hai?" : "Naya account?"} <a href="#" onclick="setLoginMode('${signup ? "login" : "signup"}');return false">${signup ? "Login karo" : "Create account"}</a></p>
+    ${signup ? `<p class="muted lg-note" style="margin-top:4px">Phone number se account banane ke liye upar <b>WhatsApp OTP</b> use karo.</p>` : `<p class="muted lg-note" style="margin-top:4px">Phone + password ke liye pehle WhatsApp OTP se login karke Profile → <b>Set password</b> karo.</p>`}
   </div>`;
 }
-function setLoginTab(t) { loginUI.tab = t; if (t === "phone") loginUI.mode = "login"; renderLogin(); }
+function setLoginTab() {}   // tabs removed: one box now
 function setLoginMode(m) { loginUI.mode = m; renderLogin(); }
-function normUsername(raw) { const u = String(raw || "").trim().toLowerCase(); return /^[a-z0-9._]{3,24}$/.test(u) ? u : null; }
+function normUsername(raw) { const u = String(raw || "").trim().toLowerCase(); return /^[a-z0-9._]{3,24}$/.test(u) && /[a-z]/.test(u) ? u : null; }
 function friendlyAuthError(e) {
   const m = String(e?.message || e || "");
   if (/invalid login|invalid credentials/i.test(m)) return "Login ID ya password galat hai.";
@@ -691,26 +683,29 @@ function friendlyAuthError(e) {
 async function submitLogin() {
   if (!supabase) return toast("Supabase is not configured");
   const g = id => (document.getElementById(id)?.value || "");
-  const t = loginUI.tab, signup = loginUI.mode === "signup" && t !== "phone";
-  const pw = g("lgPass");
+  const signup = loginUI.mode === "signup";
+  const idRaw = g("lgId").trim(), pw = g("lgPass");
+  if (!idRaw) return toast("Username, email ya phone number daalo");
+  // one box: phone number -> phone, contains @ -> email, otherwise username
+  const phone = normPhone(idRaw);
+  const kind = phone ? "phone" : idRaw.includes("@") ? "email" : "username";
   if (pw.length < (signup ? 8 : 1)) return toast(signup ? "Password kam se kam 8 akshar ka rakho" : "Password daalo");
   if (signup && pw !== g("lgPass2")) return toast("Dono password same nahi hain");
+  if (signup && kind === "phone") return toast("Phone number se account banane ke liye WhatsApp OTP use karo");
   const b = document.getElementById("lgBtn"); if (b) { b.disabled = true; b.textContent = "Please wait…"; }
   try {
-    if (t === "username") {
-      const u = normUsername(g("lgUser"));
-      if (!u) throw new Error("Username 3-24 akshar ka ho: a-z, 0-9, . ya _");
+    if (kind === "username") {
+      const u = normUsername(idRaw);
+      if (!u) throw new Error("Username 3-24 akshar ka ho (a-z, 0-9, . ya _), aur usme kam se kam ek letter ho");
       if (signup) await signUpUsername(u, pw);
       await signInUsername(u, pw);
-    } else if (t === "email") {
-      const em = g("lgEmail").trim().toLowerCase();
+    } else if (kind === "email") {
+      const em = idRaw.toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) throw new Error("Sahi email daalo");
       if (signup) { const now = await signUpEmailPassword(em, pw); if (!now) { toast(em + " par confirmation link bheja gaya. Link par click karke phir login karo."); loginUI.mode = "login"; renderLogin(); return; } }
       else await signInEmailPassword(em, pw);
     } else {
-      const ph = normPhone(g("lgPhone"));
-      if (!ph) throw new Error("Sahi phone number daalo (10 digit)");
-      await signInPhonePassword(ph, pw);
+      await signInPhonePassword(phone, pw);
     }
     // success: onAuthStateChange(SIGNED_IN) starts the app boot
   } catch (e) { toast(friendlyAuthError(e)); const b2 = document.getElementById("lgBtn"); if (b2) { b2.disabled = false; b2.textContent = signup ? "Create account" : "Login"; } }
@@ -725,6 +720,23 @@ function openSetPassword() {
       <div class="field"><label>Confirm password</label><input id="spPass2" type="password" autocomplete="new-password"></div>
     </div>
     <div class="actions modal-foot"><button type="button" class="ghost" onclick="closeEditProfile()">Cancel</button><button type="button" class="primary" onclick="saveNewPassword()">Save password</button></div>`);
+}
+async function openSetUsername() {
+  let cur = "";
+  try { const { data } = await supabase.from("profiles").select("username").eq("id", currentUser.id).maybeSingle(); cur = data?.username || ""; } catch (e) {}
+  profileModalShell(`<div class="modal-head"><h3>👤 Set username</h3><button type="button" class="ghost" aria-label="Close" onclick="closeEditProfile()">✕</button></div>
+    <div class="form modal-body">
+      <p class="muted" style="font-size:13px;margin:0 0 8px">Username + password se login karne ke liye pehle <b>Set password</b> karo, phir yahan username chuno.</p>
+      <div class="field"><label>Username</label><input id="suName" value="${esc(cur)}" autocapitalize="none" spellcheck="false" placeholder="e.g. saurabh_sharma"></div>
+      <p class="muted" style="font-size:12px;margin:0">3-24 akshar: a-z, 0-9, . ya _</p>
+    </div>
+    <div class="actions modal-foot"><button type="button" class="ghost" onclick="closeEditProfile()">Cancel</button><button type="button" class="primary" onclick="saveUsername()">Save username</button></div>`);
+}
+async function saveUsername() {
+  const u = normUsername(document.getElementById("suName")?.value);
+  if (!u) return toast("Username 3-24 akshar ka ho: a-z, 0-9, . ya _");
+  try { await setUsername(u); closeEditProfile(); toast("Username set ho gaya ✅  Ab " + u + " + password se login kar sakte ho"); }
+  catch (e) { toast(friendlyAuthError(e)); }
 }
 async function saveNewPassword() {
   const p1 = document.getElementById("spPass")?.value || "", p2 = document.getElementById("spPass2")?.value || "";
@@ -3678,7 +3690,7 @@ function detailRowsHTML(p) {
 function personDetailsCard(p) {
   return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
       <h3 style="margin:0">Personal details</h3>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${p.me ? `<button class="secondary" onclick="openChangeEmail('${esc(p.id)}')">✉️ Change email</button>` : ""}${p.me && supabase ? `<button class="secondary" onclick="openSetPassword()">🔑 Set password</button>` : ""}${p.me && supabase && currentUser && !currentUser.phone ? `<button class="secondary" onclick="openLinkPhone('${esc(p.id)}')">📱 Link WhatsApp login</button>` : ""}${p.me && supabase && personTreeRole(p) !== "owner" ? `<button class="secondary" onclick="openTransferProfile('${esc(p.id)}')">🔁 Transfer profile</button>` : ""}${p.me ? `<button class="danger" onclick="openDeleteMyProfile()">🗑 Delete my profile</button>` : ""}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${p.me ? `<button class="secondary" onclick="openChangeEmail('${esc(p.id)}')">✉️ Change email</button>` : ""}${p.me && supabase ? `<button class="secondary" onclick="openSetPassword()">🔑 Set password</button><button class="secondary" onclick="openSetUsername()">👤 Set username</button>` : ""}${p.me && supabase && currentUser && !currentUser.phone ? `<button class="secondary" onclick="openLinkPhone('${esc(p.id)}')">📱 Link WhatsApp login</button>` : ""}${p.me && supabase && personTreeRole(p) !== "owner" ? `<button class="secondary" onclick="openTransferProfile('${esc(p.id)}')">🔁 Transfer profile</button>` : ""}${p.me ? `<button class="danger" onclick="openDeleteMyProfile()">🗑 Delete my profile</button>` : ""}</div>
     </div>
     ${detailRowsHTML(p)}
   </div>`;
@@ -5878,7 +5890,7 @@ async function importGedcomPicked(inputEl) {
    scoped to the module — they are NOT attached to window automatically
    the way classic <script> globals are. */
 Object.assign(window, {
-  setLoginTab, setLoginMode, submitLogin, openSetPassword, saveNewPassword,
+  setLoginTab, setLoginMode, submitLogin, openSetPassword, saveNewPassword, openSetUsername, saveUsername,
   enableWebPushClick, restoreDeleted,
   relPickerResults, relChoosePerson, relPickThumb, invHeadResults, invPickHead,
   setProfilePanel, openEditLog, editlogLoad, elFilter, elReset, elTab, relBack, relZoom, relFit, setPeopleUnlinked, setPeopleAdmins, setPeopleClaimed, sortPeopleBy,

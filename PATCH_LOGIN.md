@@ -10,3 +10,9 @@ Files: app.js, supabase.js, style.css, NEW supabase/functions/username-auth/inde
 Login page: Google | WhatsApp OTP | tabs Username / Email / Phone + password (Username & Email me "Create account").
 Phone + password: pehle WhatsApp OTP se login -> Profile -> "Set password". Phir phone+password chalega.
 Profile me "Set password" button: Google / WhatsApp accounts ke liye bhi password set ho jata hai.
+
+## Update: single login box + Set username
+- Login box: Username / Email / Phone ek hi box me (phone number = phone, @ = email, baaki = username).
+- Profile me "Set password" aur "Set username" (purane Google/WhatsApp accounts ke liye).
+- SQL Editor me chalao (ek baar): supabase/username-column.sql
+- Deploy:  supabase functions deploy username-auth --no-verify-jwt --yes
