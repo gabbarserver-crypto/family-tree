@@ -600,7 +600,7 @@ const BOTTOM_TABS = ["home", "tree", "people", "wall", "horoscope"];   // Chat i
 const BOTTOM_LABELS = { tree: "Tree", wall: "Wall", people: "Members" };
 function openMoreMenu() {
   closeMoreMenu();
-  const page = (location.hash || "#home").slice(1);
+  const page = (location.hash || "#home").slice(1).split("/")[0];
   const el = document.createElement("div");
   el.id = "moreSheet"; el.className = "modal-overlay";
   el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Menu");
@@ -1159,7 +1159,15 @@ function topCenterHTML(page) {
 }
 function render() {
   if (!loggedIn) { if (bootRunning) { showBootLoader(); return; } renderLogin(); return; }
-  let page = (location.hash || "#home").slice(1);
+  const hashParts = (location.hash || "#home").slice(1).split("/");
+  let page = hashParts[0];
+  if (page === "profile") {   // URL shows the Person ID:  #profile/P-20899  (also works after refresh / when shared)
+    const code = decodeURIComponent(hashParts[1] || "");
+    if (code) { const q = state.people.find(p => String(p.personCode || p.id) === code); if (q) activeProfileId = q.id; }
+    const pp = state.people.find(p => p.id === (activeProfileId || me()?.id));
+    const want = pp ? "#profile/" + encodeURIComponent(pp.personCode || pp.id) : "";
+    if (want && location.hash !== want) history.replaceState(null, "", want);
+  }
   if (page === "chat") { history.replaceState(null, "", "#wall"); page = "wall"; setTimeout(openChatSheet, 0); }   // old #chat links: Wall + chat sheet
   if (treeViewing && page !== "tree" && page !== "profile") exitTreeView(false);
   if (!document.getElementById("chatSheet")) teardownChat();
