@@ -1,5 +1,6 @@
 import { supabase, supabaseConfigured, signInWithGoogle, signInWithFacebook, handleNativeAuthUrl, sendPhoneOtp, verifyPhoneOtp } from "./supabase.js";
 import { importGedcomFile, treeToGedcom } from "./gedcom.js";
+import { webPushSupported, webPushPermission, getWebPushToken, requestWebPush } from "./webpush.js";
 
 /* ==========================================================================
    FamilyTree — integrated app (V1 core + V3 Tree, V4 Merge, V5 Profiles,
@@ -681,9 +682,9 @@ function toggleTheme() {
    public.device_tokens (see supabase/supabase-push.sql) and the send-push Edge Function delivers the messages. */
 let nativePushReady = false, nativePushToken = null;
 const isNativeApp = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-async function saveDeviceToken(token) {
+async function saveDeviceToken(token, platform = "android") {
   if (!supabase || !currentUser || !token) return;
-  const { error } = await supabase.from("device_tokens").upsert({ token, user_id: currentUser.id, platform: "android", updated_at: new Date().toISOString() }, { onConflict: "token" });
+  const { error } = await supabase.from("device_tokens").upsert({ token, user_id: currentUser.id, platform, updated_at: new Date().toISOString() }, { onConflict: "token" });
   if (error) console.warn("device token not saved (run supabase-push.sql):", error.message);
 }
 async function initNativePush() {
@@ -708,9 +709,44 @@ async function initNativePush() {
   } catch (e) { console.warn("push init failed", e); }
 }
 async function removeDeviceToken() {
-  if (!nativePushToken || !supabase) return;
-  try { await supabase.from("device_tokens").delete().eq("token", nativePushToken); } catch (e) { logErr("delete device token", e); }
+  if (!supabase) return;
+  for (const t of [nativePushToken, webPushToken]) {
+    if (!t) continue;
+    try { await supabase.from("device_tokens").delete().eq("token", t); } catch (e) { logErr("delete device token", e); }
+  }
 }
+/* ---------------- Web push (Chrome / installed PWA) via Firebase Cloud Messaging ----------------
+   Needs firebase-config.js filled in (see SCHEDULED_PUSH_SETUP.md). The browser asks permission only after the user
+   taps the button in the 🔔 sheet; once granted, the token is silently refreshed at every login. */
+let webPushToken = null;
+async function initWebPush() {
+  if (!currentUser || !webPushSupported() || webPushPermission() !== "granted") return;
+  try { const t = await getWebPushToken(); if (t) { webPushToken = t; await saveDeviceToken(t, "web"); } } catch (e) { console.warn("web push init failed", e); }
+}
+async function enableWebPushClick() {
+  try {
+    const r = await requestWebPush();
+    if (r.status === "granted") { webPushToken = r.token; await saveDeviceToken(r.token, "web"); toast("🔔 Notifications chalu ho gaye"); }
+    else if (r.status === "denied") toast("Notifications blocked hain — browser ke 🔒 icon se allow karein");
+    else if (r.status === "default") toast("Notifications allow nahi kiye gaye");
+    else toast("Is browser mein push supported nahi hai");
+  } catch (e) { logErr("enableWebPush", e); toast("Notifications chalu nahi ho paaye"); }
+  if (document.getElementById("notifSheet")) openNotifications(true);
+}
+function webPushCardHTML() {
+  if (!webPushSupported()) return "";
+  const perm = webPushPermission();
+  if (perm === "granted") return `<p class="muted" style="font-size:12.5px;margin:0 0 10px">🔔 Phone notifications chalu hain — janmadin, nayi post aur weekly reminder aayenge.</p>`;
+  if (perm === "denied") return `<p class="muted" style="font-size:12.5px;margin:0 0 10px">🔕 Browser mein notifications blocked hain. Address bar ke 🔒 icon se "Notifications" allow karein.</p>`;
+  return `<div class="notif-item new"><div class="notif-t">📲 <b>Phone par notification</b> chahiye? Janmadin, shaadi ki saalgirah, nayi post aur weekly reminder seedha phone par.</div>
+    <div class="actions" style="margin-top:8px"><button type="button" class="primary" onclick="enableWebPushClick()">Notifications chalu karein</button></div></div>`;
+}
+/* The service worker tells the open page about a push (toast) or a tapped notification (open that page). */
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => {
+  const m = e.data || {};
+  if (m.type === "ft-push") { toast("🔔 " + (m.title || "Naya notification") + (m.body ? " — " + m.body : "")); try { pollNotifications(); } catch (_) {} }
+  if (m.type === "ft-open" && m.page) { try { go(m.page); } catch (_) {} }
+});
 async function logout() { await removeDeviceToken(); skipClaimSearch = false; if (supabase) await supabase.auth.signOut(); loggedIn = false; currentUser = null; state = { account: {}, people: [], relationships: [], connections: [], mergeRequests: [], events: [], posts: [], tickets: [], audit: [], treeId: null, joined: null }; location.hash = 'home'; render(); }
 
 /* ---------------- Notifications (🔔 in the header) ----------------
@@ -789,7 +825,7 @@ function openNotifications(keepScroll) {
   el.id = "notifSheet"; el.className = "modal-overlay"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Notifications");
   el.onclick = e => { if (e.target === el) closeNotifications(); };
   el.innerHTML = `<div class="modal-card notif-sheet"><div class="modal-head"><h3>🔔 Notifications</h3><button type="button" class="iconbtn" aria-label="Close" onclick="closeNotifications()">✕</button></div>
-    <div class="modal-body">${items.join("") || '<p class="muted" style="text-align:center;padding:18px 0">Abhi koi naya notification nahi hai. 🎉</p>'}</div>
+    <div class="modal-body">${webPushCardHTML()}${items.join("") || '<p class="muted" style="text-align:center;padding:18px 0">Abhi koi naya notification nahi hai. 🎉</p>'}</div>
     ${items.length ? `<div class="actions modal-foot"><button type="button" class="ghost" onclick="closeNotifications();go('sharing')">Connections & Sharing kholo</button></div>` : ""}</div>`;
   if (!old) document.body.appendChild(el);
   if (keepScroll) { const b = el.querySelector(".modal-body"); if (b) b.scrollTop = prevScroll; }
@@ -5543,7 +5579,7 @@ async function importGedcomPicked(inputEl) {
    scoped to the module — they are NOT attached to window automatically
    the way classic <script> globals are. */
 Object.assign(window, {
-  restoreDeleted,
+  enableWebPushClick, restoreDeleted,
   relPickerResults, relChoosePerson, relPickThumb, invHeadResults, invPickHead,
   setProfilePanel, openEditLog, editlogLoad, elFilter, elReset, elTab, relBack, relZoom, relFit, setPeopleUnlinked, setPeopleAdmins, setPeopleClaimed, sortPeopleBy,
   toggleTheme,
@@ -6008,6 +6044,7 @@ async function loadProductionState(user) {
   markPersonsPersisted();
   startNotifPoll();
   initNativePush();
+  initWebPush();
   if (state.incomingJoins.length) setTimeout(() => toast(`${state.incomingJoins.length} naye member tree join karna chahte hain — Connections & Sharing mein dekhein`), 900);
   if (state.incoming.length) setTimeout(() => toast(`You have ${state.incoming.length} connection request${state.incoming.length === 1 ? "" : "s"} — see Connections & Sharing`), 600);
 }

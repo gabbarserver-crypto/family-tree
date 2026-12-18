@@ -39,19 +39,22 @@ Deno.serve(async req => {
   if (!user_id) return new Response("missing user_id", { status: 400 });
 
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const { data: rows } = await sb.from("device_tokens").select("token").eq("user_id", user_id);
+  const { data: rows } = await sb.from("device_tokens").select("token, platform").eq("user_id", user_id);
   if (!rows || !rows.length) return new Response(JSON.stringify({ sent: 0 }), { status: 200 });
 
   const sa = JSON.parse(Deno.env.get("FIREBASE_SERVICE_ACCOUNT")!);
   const access = await googleAccessToken(sa);
   let sent = 0;
-  for (const { token } of rows) {
+  for (const { token, platform } of rows) {
+    // Browser / PWA tokens get a data-only message: the service worker (public/sw.js) shows the notification itself.
+    // Android tokens keep the native notification message.
+    const message = platform === "web"
+      ? { token, data: { title: title || "FamilyTree", body: body || "", page: page || "" }, webpush: { headers: { Urgency: "high", TTL: "86400" } } }
+      : { token, notification: { title: title || "FamilyTree", body: body || "" },
+          data: { page: page || "" }, android: { priority: "HIGH", notification: { channel_id: "default", sound: "default" } } };
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
       method: "POST", headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ message: {
-        token, notification: { title: title || "FamilyTree", body: body || "" },
-        data: { page: page || "" }, android: { priority: "HIGH", notification: { channel_id: "default", sound: "default" } },
-      } }),
+      body: JSON.stringify({ message }),
     });
     if (r.ok) sent++;
     else if (r.status === 404 || r.status === 400) await sb.from("device_tokens").delete().eq("token", token);   // dead token
