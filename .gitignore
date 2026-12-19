@@ -7,3 +7,6 @@ service-account*.json
 *.keystore
 android/app/build
 android/.gradle
+api.zip
+*.zip
+supabase/.temp/
