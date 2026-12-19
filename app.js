@@ -654,6 +654,7 @@ function renderLogin() {
     </div>
     <div class="login2-foot"><div>⚡ Powered by Supabase Auth</div><div>🔒 Secure • Reliable • Always with You</div></div>
   </div></section></main>`;
+  newCaptcha("lgCap");
 }
 /* ---------------- password login: Username / Email (Gmail) / Phone ---------------- */
 const loginUI = { tab: "username", mode: "login" };
@@ -663,6 +664,7 @@ function passwordLoginHTML() {
     <div class="field"><label>${signup ? "Username ya Email" : "Username / Email / Phone"}</label><input id="lgId" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${signup ? "username ya name@gmail.com" : "username, email ya phone number"}" onkeydown="if(event.key==='Enter')submitLogin()"></div>
     <div class="field"><label>Password</label><input id="lgPass" type="password" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="${signup ? "Kam se kam 8 akshar" : "Password"}" onkeydown="if(event.key==='Enter')submitLogin()"></div>
     ${signup ? `<div class="field"><label>Confirm password</label><input id="lgPass2" type="password" autocomplete="new-password" placeholder="Password dobara" onkeydown="if(event.key==='Enter')submitLogin()"></div>` : ""}
+    ${captchaHTML("lgCap")}
     <button type="button" id="lgBtn" class="primary full" onclick="submitLogin()">${signup ? "Create account" : "Login"}</button>
     <p class="muted lg-note">${signup ? "Pehle se account hai?" : "Naya account?"} <a href="#" onclick="setLoginMode('${signup ? "login" : "signup"}');return false">${signup ? "Login karo" : "Create account"}</a></p>
     ${signup ? `<p class="muted lg-note" style="margin-top:4px">Phone number se account banane ke liye upar <b>WhatsApp OTP</b> use karo.</p>` : `<p class="muted lg-note" style="margin-top:4px">Phone + password ke liye pehle WhatsApp OTP se login karke Profile → <b>Set password</b> karo.</p>`}
@@ -692,6 +694,7 @@ async function submitLogin() {
   if (pw.length < (signup ? 8 : 1)) return toast(signup ? "Password kam se kam 8 akshar ka rakho" : "Password daalo");
   if (signup && pw !== g("lgPass2")) return toast("Dono password same nahi hain");
   if (signup && kind === "phone") return toast("Phone number se account banane ke liye WhatsApp OTP use karo");
+  if (!captchaOk("lgCap")) { toast("Security check ka jawab galat hai"); newCaptcha("lgCap"); return; }
   const b = document.getElementById("lgBtn"); if (b) { b.disabled = true; b.textContent = "Please wait…"; }
   try {
     if (kind === "username") {
@@ -707,8 +710,9 @@ async function submitLogin() {
     } else {
       await signInPhonePassword(phone, pw);
     }
-    // success: onAuthStateChange(SIGNED_IN) starts the app boot
-  } catch (e) { toast(friendlyAuthError(e)); const b2 = document.getElementById("lgBtn"); if (b2) { b2.disabled = false; b2.textContent = signup ? "Create account" : "Login"; } }
+    // success: onAuthStateChange(SIGNED_IN) starts the app boot; show the loader meanwhile (no login-page flash)
+    showBootLoader(); setTimeout(() => { if (!loggedIn && !bootRunning) bootAuthenticatedApp(); }, 1500);
+  } catch (e) { toast(friendlyAuthError(e)); newCaptcha("lgCap"); const b2 = document.getElementById("lgBtn"); if (b2) { b2.disabled = false; b2.textContent = signup ? "Create account" : "Login"; } }
 }
 
 /* Set / change password (profile page) - works for Google, WhatsApp, email and username accounts. */
