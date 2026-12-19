@@ -581,8 +581,8 @@ const NAV = [
     ["profile", "My Profile", "👤"], ["support", "Support", "🎧"]
   ]}
 ];
-const ADMIN_NAV = { group: "Admin", items: [ ["admin", "Admin & Safety", "🛡️"], ["production", "Production", "🚀"] ] };
-const adminNavItems = () => ADMIN_NAV.items.filter(([id]) => id !== "production" || isMainAdmin());
+const ADMIN_NAV = { group: "Admin", items: [ ["admin", "Admin & Safety", "🛡️"] ] };   // live system status for the main admin now sits inside this page
+const adminNavItems = () => ADMIN_NAV.items;
 
 function navHTML(page, withLogout = true) {
   if (page === "add" || page === "addRelative" || page === "treeAdmins" || page === "merge") page = "people";   // Add Person + Tree Admins both live inside the Members page now
@@ -1174,6 +1174,7 @@ function render() {
     const want = pp ? "#profile/" + encodeURIComponent(pp.personCode || pp.id) : "";
     if (want && location.hash !== want) history.replaceState(null, "", want);
   }
+  if (page === "production") { history.replaceState(null, "", "#admin"); page = "admin"; }   // old #production links: merged into Admin
   if (page === "chat") { history.replaceState(null, "", "#wall"); page = "wall"; setTimeout(openChatSheet, 0); }   // old #chat links: Wall + chat sheet
   if (treeViewing && page !== "tree" && page !== "profile") exitTreeView(false);
   if (!document.getElementById("chatSheet")) teardownChat();
@@ -1213,10 +1214,9 @@ function switchRole() {}
 function pageView(p) {
   const map = {
     home, tree, add, addRelative, people, merge, relationship, profile: () => profile(activeProfileId || me().id),
-    wall, events: eventsPage, invitations: invitationsPage, sharing, support, admin, production, treeAdmins: people, importGed, horoscope: horoscopePage, editlog: editlogPage, games: gamesPage
+    wall, events: eventsPage, invitations: invitationsPage, sharing, support, admin, treeAdmins: people, importGed, horoscope: horoscopePage, editlog: editlogPage, games: gamesPage
   };
   if (p === "admin" && !isStaff()) return accessDenied();
-  if (p === "production" && !isMainAdmin()) return accessDenied("Main admin only", "Ye page sirf main admin ke liye hai.");
   if (p === "editlog" && !canEditTree()) return accessDenied("Tree admin access required", "Only this tree's owner or admins can see the activity log.");
   if (p === "add" && !canEditTree()) return accessDenied("Tree admin access required", "Only this tree's owner or admins can add relatives. Ask the owner to promote you from the Members page.");
   if (p === "addRelative" && !canAddRelativeTo(addRelativeTargetId)) return accessDenied("Tree admin access required", "Only this tree's owner or admins can add relatives to other people. Ask the owner to promote you from the Members page.");
@@ -5722,6 +5722,7 @@ async function resolveTicket() {
 /* ---------------- V10: admin & safety ---------------- */
 function admin() {
   return `<div class="page-head"><h2>🛡️ Admin &amp; Safety</h2><p class="muted">Management area. Admin privileges are separate from family-tree membership.</p></div>
+  ${isMainAdmin() ? productionBlock() + `<h3 style="margin:18px 0 8px">This family tree</h3>` : ""}
   <div class="grid">
     <div class="card stat-card"><div class="muted">People in tree</div><div class="stat">${state.people.length}</div></div>
     <div class="card stat-card"><div class="muted">Duplicate Requests</div><div class="stat">${state.mergeRequests.length}</div></div>
@@ -5836,10 +5837,10 @@ function prodHTML(c) {
     ${line("Database", c.db, "Healthy")}${line("Authentication", c.auth, "Healthy")}${line("Storage", c.store, "Healthy")}${line("Edge functions", c.fn, "Reachable")}${extra}
     <p class="muted" style="font-size:12px;margin:10px 0 0">Checked ${esc(when(c.at))} · <a href="#" onclick="loadProduction(true);return false">Refresh</a></p></div>`;
 }
-function production() {
+function productionBlock() {
   const fresh = prodCache && Date.now() - prodCache.at < 30000;
   if (!fresh) setTimeout(() => loadProduction(false), 0);
-  return `<div class="page-head"><h2>🚀 Production Dashboard</h2><p class="muted">Live numbers from your database. Only the main admin can see this page.</p></div>
+  return `<h3 style="margin:6px 0 8px">🚀 Live system status <span class="muted" style="font-size:12px;font-weight:400">(main admin only)</span></h3>
   <div id="prodBody">${prodCache ? prodCache.html : `<div class="card"><p class="muted">Loading live data…</p></div>`}</div>`;
 }
 async function loadProduction(force) {
