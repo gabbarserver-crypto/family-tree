@@ -2254,7 +2254,7 @@ function treeBranch() {
   const banner = treeViewing ? `<div class="tree-view-banner"><img src="/assets/tree-icon.png" alt=""><span>Aap <b>${esc(treeViewing.ownerName)}</b> ki tree dekh rahe hain (sirf dekhne ke liye). Aapki apni tree chhupi hui hai.</span>${treeViewing.trail && treeViewing.trail.length ? `<button type="button" class="ghost" onclick="treeViewBack()">← Pichli tree</button>` : ""}<button type="button" class="primary" onclick="exitTreeView()">← Meri tree par wapas</button></div>` : "";
   const bp = branchView && personById(branchView.id);
   const banner2 = bp ? `<div class="tree-view-banner"><span><b>${esc(bp.name)}</b> ki family tree (unke parents, bhai-behen, unke bachhe aur sab ke bachhe)</span><button type="button" class="primary" onclick="exitBranch()">← Meri tree par wapas</button></div>` : "";
-  return `${banner}${banner2}<div class="tree-canvas" id="treeCanvas">
+  return `<div class="tree-canvas" id="treeCanvas">
     <div class="tree-sizer" id="treeSizer"><div class="tree-stage${royalOn() ? " royal" : ""}" id="treeStage">
       <svg id="treeLines" style="position:absolute;top:0;left:0;pointer-events:none;overflow:visible"></svg>
       ${rows || "<p class='muted'>No relationships recorded yet — tap the ＋ badge on your card to start the graph.</p>"}
@@ -2563,13 +2563,73 @@ function centerTreeOnMe() {
   // iOS Safari would otherwise zoom the whole page on pinch
   document.addEventListener("gesturestart", e => { if (inCanvas(e)) e.preventDefault(); });
   document.addEventListener("gesturechange", e => { if (inCanvas(e)) e.preventDefault(); });
+  // Plain mouse-wheel scroll over the tree zooms (Ctrl/trackpad-pinch too). Scroll up = zoom in, down = zoom out.
   document.addEventListener("wheel", e => {
-    if (!(e.ctrlKey || e.metaKey) || !inCanvas(e)) return;
+    if (!inCanvas(e)) return;
     e.preventDefault();
-    setTreeScale(treeScale * Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY);
+    // mouse wheels send big steps (deltaMode 0 with ~100, or lines mode); trackpads send small ones
+    const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    const k = (e.ctrlKey || e.metaKey) ? 0.0025 : 0.0015;
+    setTreeScale(treeScale * Math.exp(-Math.max(-250, Math.min(250, dy)) * k), e.clientX, e.clientY);
   }, { passive: false });
 })();
-function treeFocusMe() { branchView = null; treeCenterId = me().id; treeReset(); go("tree"); requestAnimationFrame(drawTreeConnectors); }
+/* Mobile: ONE finger drags the tree freely in every direction (diagonal too), with a little momentum.
+   Native scrolling is switched off on the canvas (touch-action:none) because the browser would otherwise lock
+   the gesture to a single axis (the canvas scrolls sideways, the page scrolls up/down). A tap still opens the card. */
+(function initTreeTouchPan() {
+  if (!document.getElementById("treeTouchCss")) {
+    const st = document.createElement("style"); st.id = "treeTouchCss";
+    st.textContent = "#treeCanvas{touch-action:none;overscroll-behavior:contain}" +
+      "@media(max-width:700px){.tree-controls{flex-wrap:wrap;justify-content:center;gap:6px;max-width:calc(100vw - 16px);box-sizing:border-box}" +
+      ".tree-controls button{padding:8px 10px;font-size:13px;white-space:nowrap}}";
+    document.head.appendChild(st);
+  }
+  let g = null, moved = false, raf = 0, vx = 0, vy = 0, lt = 0;
+  const inCanvas = e => !!(e.target && e.target.closest && e.target.closest("#treeCanvas"));
+  const panBy = (cv, dx, dy) => {
+    cv.scrollLeft -= dx;
+    if (cv.scrollHeight > cv.clientHeight + 1) cv.scrollTop -= dy; else window.scrollBy(0, -dy);
+  };
+  document.addEventListener("touchstart", e => {
+    cancelAnimationFrame(raf);
+    if (e.touches.length !== 1 || !inCanvas(e)) { g = null; return; }
+    if (e.target.closest("input,textarea,select")) { g = null; return; }
+    const t = e.touches[0];
+    g = { x: t.clientX, y: t.clientY, cv: document.getElementById("treeCanvas") }; moved = false; vx = vy = 0; lt = e.timeStamp;
+  }, { passive: true });
+  document.addEventListener("touchmove", e => {
+    if (!g) return;
+    if (e.touches.length !== 1) { g = null; return; } // second finger -> pinch handler takes over
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!moved && Math.abs(dx) + Math.abs(dy) < 8) return;
+    moved = true;
+    if (e.cancelable) e.preventDefault();
+    const dt = Math.max(e.timeStamp - lt, 1); lt = e.timeStamp;
+    vx = dx / dt; vy = dy / dt;
+    g.x = t.clientX; g.y = t.clientY;
+    panBy(g.cv, dx, dy);
+  }, { passive: false });
+  const end = () => {
+    if (!g) return;
+    const cv = g.cv; g = null;
+    if (!moved) return;
+    setTimeout(() => { moved = false; }, 0);
+    let f = 16; vx *= f; vy *= f; // px per frame
+    const step = () => {
+      if (Math.abs(vx) < 0.4 && Math.abs(vy) < 0.4) return;
+      panBy(cv, vx, vy); vx *= 0.94; vy *= 0.94; raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  };
+  document.addEventListener("touchend", end); document.addEventListener("touchcancel", end);
+  // a drag must never count as a tap on a card / button
+  document.addEventListener("click", e => { if (moved && inCanvas(e)) { e.stopPropagation(); e.preventDefault(); } }, true);
+})();
+function treeFocusMe() { // always lands on MY OWN tree, even from someone else's tree / a branch view
+  if (treeViewing) exitTreeView(false);
+  branchView = null; treeExpanded = new Set(); treeCenterId = me().id; treeScale = 1;
+  go("tree"); requestAnimationFrame(() => { drawTreeConnectors(); centerTreeOnMe(); });
+}
 
 /* Draw the org-chart style connector lines (branch lines + junction dots)
    between rendered tree nodes, using their actual DOM positions so the
