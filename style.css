@@ -1,3 +1,5 @@
+
+
 /* ==========================================================================
    FamilyTree — Design tokens
    Palette: deep plum (heritage/roots) + marigold gold (celebration) + sage
@@ -1016,3 +1018,26 @@ input[type=search]{-webkit-appearance:none;appearance:none}
 .login2 .lg-pw .field label{color:#d9cffa}
 .login2 .lg-note{color:#cfc4f3}
 .login2 .lg-note a{color:#b9a0ff;font-weight:600;text-decoration:underline}
+
+/* ---- Home: compact "Aaj ka vichar" card (picture on the left, tap the picture to enlarge) ---- */
+.dq-card .dq-body{display:grid;grid-template-columns:minmax(0,200px) 1fr;gap:16px;align-items:center}
+.dq-card .dq-img{max-width:200px;margin:0;cursor:zoom-in}
+.dq-card .dq-side .dq-head{margin-bottom:4px}
+.dq-card .dq-hint{margin:0 0 10px;font-size:12.5px}
+.dq-card.dq-open .dq-body{grid-template-columns:1fr}
+.dq-card.dq-open .dq-img{max-width:420px;margin:0 auto;cursor:zoom-out}
+@media (max-width:560px){
+  .dq-card .dq-body{grid-template-columns:120px 1fr;gap:12px}
+  .dq-card .dq-img{max-width:120px}
+  .dq-card .dq-head h3{font-size:16px}
+  .dq-card.dq-open .dq-body{grid-template-columns:1fr}
+  .dq-card.dq-open .dq-img{max-width:100%}
+}
+
+/* login panel: readable typing + captcha refresh button on the dark panel */
+.login2 .lg-pw .field input,
+.login2 .field input{color:var(--ink)}
+.login2 .login2-panel .ghost{color:#e9e2ff;border-color:rgba(255,255,255,.3)}
+
+/* daily quote: keep the picture's space reserved while it loads (no jump) */
+.dq-card .dq-img[hidden]{display:block;visibility:hidden}

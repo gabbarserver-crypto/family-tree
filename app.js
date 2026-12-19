@@ -575,7 +575,7 @@ const NAV = [
     ["importGed", "Import/Export", "🔄"], ["relationship", "Relationship", "🔗"], ["horoscope", "Horoscope", "img:/assets/horoscope-icon.png"]
   ]},
   { group: "Social", items: [
-    ["wall", "Family Wall", "📝"], ["events", "Events", "📅"], ["invitations", "Invitation Checklist", "✉️"], ["sharing", "Connections", "🔗🤝"], ["games", "Games", "🎮"]
+    ["wall", "Family Wall", "📝"], ["events", "Events", "📅"], ["invitations", "Invitation Checklist", "✉️"], ["sharing", "Connections", "🤝"], ["games", "Games", "🎮"]
   ]},
   { group: "Account", items: [
     ["profile", "My Profile", "👤"], ["support", "Support", "🎧"]
@@ -1782,9 +1782,12 @@ async function dailyQuoteInit() {
   try { dqUrl = await dqDraw(); const now = document.getElementById("dqImg"); if (now) { now.src = dqUrl; now.hidden = false; } } catch (e) { console.warn("daily quote failed", e); }
 }
 function dailyQuoteCardHTML() {
-  return `<div class="card dq-card"><div class="dq-head"><h3>✨ Aaj ka vichar</h3><button type="button" class="ghost" onclick="dqAnother()">🔄 Doosra</button></div>
-    <img id="dqImg" class="dq-img" alt="Aaj ka quote" hidden>
-    <div class="actions" style="margin-top:10px"><button type="button" class="secondary" onclick="dqShare()">📤 Share</button><button type="button" class="secondary" onclick="dqDownload()">⬇ Download</button></div></div>`;
+  return `<div class="card dq-card"><div class="dq-body">
+    <img id="dqImg" class="dq-img" alt="Aaj ka quote" title="Bada dekhne ke liye dabayein" onclick="this.closest('.dq-card').classList.toggle('dq-open')" hidden>
+    <div class="dq-side"><div class="dq-head"><h3>✨ Aaj ka vichar</h3><button type="button" class="ghost" onclick="dqAnother()">🔄 Doosra</button></div>
+      <p class="muted dq-hint">Tasveer dabakar bada dekhein.</p>
+      <div class="actions"><button type="button" class="secondary" onclick="dqShare()">📤 Share</button><button type="button" class="secondary" onclick="dqDownload()">⬇ Download</button></div></div>
+  </div></div>`;
 }
 function dqAnother() { dqShift++; dailyQuoteInit(); }
 /* Inside the installed Android app (WebView) a data-URL download and file-sharing do not work. There the picture is uploaded once to
@@ -1846,7 +1849,7 @@ async function dqShare() {
 
 /* Android app download card (hidden inside the installed app itself) */
 function apkCardHTML() {
-  if (!APK_URL || isNativeApp()) return "";
+  if (!APK_URL || isNativeApp() || !/Android/i.test(navigator.userAgent || "")) return ""; // only useful on an Android phone
   return `<div class="card"><h3>📱 Android App</h3>
     <p class="muted" style="margin:4px 0 10px">Install the FamilyTree app on your Android phone. If the phone warns about an unknown source, allow it once for your browser/file manager.</p>
     <div class="actions"><a class="primary" style="display:inline-block;text-decoration:none;padding:10px 16px;border-radius:10px" href="${esc(APK_URL)}" download="FamilyTree.apk" rel="noopener">⬇️ Download Android APK</a></div></div>`;
@@ -1856,7 +1859,6 @@ function apkCardHTML() {
 function home() {
   const upcoming = state.events.slice(0, 2);
   return `<div class="page-head"><h2>Family Dashboard</h2><p class="muted">Your family network, based on the logged-in account.</p></div>
-  ${dailyQuoteCardHTML()}
   <div class="grid g4">
     <div class="card stat-card"><div class="muted">People in tree</div><div class="stat">${state.people.length}</div></div>
     <div class="card stat-card"><div class="muted">Unclaimed profiles</div><div class="stat">${state.people.filter(p => p.status === "unclaimed").length}</div></div>
@@ -1870,10 +1872,11 @@ function home() {
     <button class="secondary" onclick="go('wall')">📝 Family Wall</button>
     <button class="secondary" onclick="go('games')">🎮 Games ↗</button>
   </div></div>
-  ${apkCardHTML()}
+  ${upcoming.length ? `<div class="card"><h3>Upcoming</h3>${upcoming.map(e => `<div class="event-chip"><span class="em">${e.emoji}</span><div><strong>${esc(e.title)}</strong><div class="muted" style="font-size:12.5px">${e.sub}</div></div></div>`).join("")}
+  <button class="ghost" style="margin-top:8px" onclick="go('wall')">See all events →</button></div>` : ""}
+  ${dailyQuoteCardHTML()}
   ${horoMiniHTML()}
-  <div class="card"><h3>Upcoming</h3>${upcoming.map(e => `<div class="event-chip"><span class="em">${e.emoji}</span><div><strong>${esc(e.title)}</strong><div class="muted" style="font-size:12.5px">${e.sub}</div></div></div>`).join("")}
-  <button class="ghost" style="margin-top:8px" onclick="go('wall')">See all events →</button></div>`;
+  ${apkCardHTML()}`;
 }
 
 /* ---------------- V3: tree — rendered live from the relationship graph ---------------- */
@@ -3518,7 +3521,7 @@ function profile(id) {
       ${kinLine(p) ? `<p class="person-kin" style="margin:0 0 4px">${esc(kinLine(p))}</p>` : ""}
       <p class="muted">Person ID: <strong>${esc(p.personCode || p.id)}</strong> · ${p.status === "unclaimed" ? '<span class="badge">Unclaimed</span>' : '<span class="badge sage">Claimed</span>'}</p>
       <hr class="divider">
-      <p><strong>About:</strong> ${esc(p.about) || "Family profile information can be shown here."}</p>
+      ${p.about && p.about !== "Family profile information can be shown here." ? `<p><strong>About:</strong> ${esc(p.about)}</p>` : (p.me ? `<p class="muted"><strong>About:</strong> Apne baare me kuch likhein — <a href="#" onclick="setProfilePanel('edit','${p.id}');return false">Edit</a> dabayein.</p>` : "")}
       <p><strong>Relation:</strong> ${p.me ? "Self" : deriveRelationship(me().id, p.id).label}${p.gender ? ` · <strong>Gender:</strong> ${esc(p.gender)}` : ""}${p.dob ? ` · <strong>DOB:</strong> ${p.dob}` : ""}${p.mobile ? ` · <strong>Mobile:</strong> ${esc(showMobile(p))}` : ""}</p>
       <div class="field" style="max-width:240px;margin-top:10px"><label>Privacy</label>
         <select onchange="setPrivacy('${p.id}',this.value)"><option ${p.privacy === "Family only" || !p.privacy ? "selected" : ""}>Family only</option><option ${p.privacy === "Private" ? "selected" : ""}>Private</option><option ${p.privacy === "Selected family" ? "selected" : ""}>Selected family</option><option ${p.privacy === "Public" ? "selected" : ""}>Public</option></select>
