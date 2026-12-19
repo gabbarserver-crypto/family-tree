@@ -4497,16 +4497,36 @@ async function editlogLoad(more) {
 function elPersonLink(r) { return personById(r.person_id) ? `<a href="#" onclick="event.preventDefault();openProfilePopup('${esc(r.person_id)}')">${esc(r.person_name || "")}</a>` : esc(r.person_name || ""); }
 function elSummary(r) {
   const ch = r.changes || [];
-  if (r.action === "created") return "Profile banaya gaya";
+  if (r.action === "created") return "Profile banaya gaya" + (r.mergedRels && r.mergedRels.length ? `<div class="muted" style="font-size:12.5px;margin-top:3px">${r.mergedRels.map(x => "↳ " + esc(x)).join("<br>")}</div>` : "");
   if (r.action === "relationship_added" || r.action === "relationship_removed") return esc((ch[0] && ch[0].new) || "");
   const names = [...new Set(ch.map(c => logFieldLabel(c.field)))];
   return `${names.length} cheez badli: ${esc(names.slice(0, 4).join(", "))}${names.length > 4 ? ` +${names.length - 4} aur` : ""}`;
+}
+/* Adding ONE person writes several log rows (the profile + each relationship link made with it). Show them as ONE entry:
+   a relationship row made by the same actor within 2 minutes of a "created" row, and naming that person, is folded into
+   that "Profile created" entry (listed under it) instead of appearing as its own row. */
+function elMergeCreates(rows) {
+  const WIN = 120000, t = r => new Date(r.created_at).getTime();
+  const used = new Set(), merged = new Map();
+  rows.filter(r => r.action === "created").forEach(c => {
+    const name = String(c.person_name || "").trim().toLowerCase(); if (!name) return;
+    rows.forEach(r => {
+      if (r.action !== "relationship_added" || used.has(r.id) || r.actor_id !== c.actor_id) return;
+      if (Math.abs(t(r) - t(c)) > WIN) return;
+      const txt = String((r.changes && r.changes[0] && r.changes[0].new) || "");
+      if (!(r.person_id === c.person_id || txt.toLowerCase().includes(name))) return;
+      used.add(r.id);
+      if (!merged.has(c.id)) merged.set(c.id, []);
+      merged.get(c.id).push(txt);
+    });
+  });
+  return rows.filter(r => !used.has(r.id)).map(r => merged.has(r.id) ? { ...r, mergedRels: merged.get(r.id) } : r);
 }
 function elRenderList() {
   const box = document.getElementById("elList"); if (!box) return;
   if (EL.tab === "deleted") { box.innerHTML = elDeletedHTML(); return; }
   if (EL.error) { box.innerHTML = `<div class="card"><p class="muted">${EL.error}</p></div>`; return; }
-  let rows = EL.rows;
+  let rows = elMergeCreates(EL.rows);
   if (EL.tab === "changes") rows = rows.filter(r => r.action !== "created");
   const item = r => {
     const mine = currentUser && r.actor_id === currentUser.id;
