@@ -209,7 +209,8 @@ function me() {
   return state.people.find(p => p.me);
 }
 function myself() { return treeViewing ? treeViewing.backup.people.find(p => p.me) : me(); } // the signed-in user's own person card
-function isStaff() { return state.account.role === "admin" || state.account.role === "support"; }
+function isStaff() { return state.account.role === "admin" || state.account.role === "support" || state.account.mainAdmin === true; }
+function isMainAdmin() { return state.account.mainAdmin === true; } // checked on the server (is_main_admin); Production page is for this person only
 function isAdmin() { return state.account.role === "admin"; }
 /* Per-tree admin role (distinct from the system-wide isStaff/isAdmin above).
    Owner = created the tree. Admin = promoted by the owner, can add/edit
@@ -581,12 +582,13 @@ const NAV = [
   ]}
 ];
 const ADMIN_NAV = { group: "Admin", items: [ ["admin", "Admin & Safety", "🛡️"], ["production", "Production", "🚀"] ] };
+const adminNavItems = () => ADMIN_NAV.items.filter(([id]) => id !== "production" || isMainAdmin());
 
 function navHTML(page, withLogout = true) {
   if (page === "add" || page === "addRelative" || page === "treeAdmins" || page === "merge") page = "people";   // Add Person + Tree Admins both live inside the Members page now
   const groups = NAV.map(g => ({ group: g.group, items: g.items.filter(([id]) => (id !== "add" || canEditTree()) && true) }));
   if (canEditTree()) groups[0].items.push(["editlog", "Activity Log", "📜"]);   // tree owner / admin only
-  if (isStaff()) groups.push(ADMIN_NAV);
+  if (isStaff()) groups.push({ group: ADMIN_NAV.group, items: adminNavItems() });
   return groups.map(g => `<div class="navgroup"><div class="navgroup-label">${g.group}</div>${
     g.items.map(([id, label, icon]) => navItem(id, label, icon, page)).join("")
   }</div>`).join("") + (withLogout ? `<button class="nav logout" onclick="logout()"><span class="ic">🚪</span><span>Logout</span></button>` : "");
@@ -1050,7 +1052,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("mess
 });
 let authEpoch = 0;   // bumped on logout so a boot that was still running cannot bring the old session back
 async function logout() {
-  authEpoch++; bootQueued = false;
+  authEpoch++; bootQueued = false; prodCache = null;
   try { await removeDeviceToken(); } catch (e) {}
   try { if (typeof joinPoll !== "undefined" && joinPoll) { clearInterval(joinPoll); joinPoll = null; } } catch (e) {}
   skipClaimSearch = false; skipPhoneConflict = false;
@@ -1177,7 +1179,7 @@ function render() {
   if (!document.getElementById("chatSheet")) teardownChat();
   const app = document.getElementById("app");
   const navPage = page === "events" ? "wall" : (page === "treeAdmins" || page === "merge" || page === "addRelative" || page === "add") ? "people" : page;   // Events is inside the Wall tab
-  const flatNav = NAV.flatMap(g => g.items).filter(([id]) => id !== "add" || canEditTree()).concat(isStaff() ? ADMIN_NAV.items : []);
+  const flatNav = NAV.flatMap(g => g.items).filter(([id]) => id !== "add" || canEditTree()).concat(isStaff() ? adminNavItems() : []);
   app.innerHTML = `<div class="shell">
     <header class="topbar">
       <div class="brand"><img src="/assets/logo.png" alt="FamilyTree" style="height:32px;width:32px;object-fit:contain;vertical-align:middle;margin-right:6px"><span>Family<em>Tree</em></span><small>V11</small></div>
@@ -1213,7 +1215,8 @@ function pageView(p) {
     home, tree, add, addRelative, people, merge, relationship, profile: () => profile(activeProfileId || me().id),
     wall, events: eventsPage, invitations: invitationsPage, sharing, support, admin, production, treeAdmins: people, importGed, horoscope: horoscopePage, editlog: editlogPage, games: gamesPage
   };
-  if ((p === "admin" || p === "production") && !isStaff()) return accessDenied();
+  if (p === "admin" && !isStaff()) return accessDenied();
+  if (p === "production" && !isMainAdmin()) return accessDenied("Main admin only", "Ye page sirf main admin ke liye hai.");
   if (p === "editlog" && !canEditTree()) return accessDenied("Tree admin access required", "Only this tree's owner or admins can see the activity log.");
   if (p === "add" && !canEditTree()) return accessDenied("Tree admin access required", "Only this tree's owner or admins can add relatives. Ask the owner to promote you from the Members page.");
   if (p === "addRelative" && !canAddRelativeTo(addRelativeTargetId)) return accessDenied("Tree admin access required", "Only this tree's owner or admins can add relatives to other people. Ask the owner to promote you from the Members page.");
@@ -5720,7 +5723,7 @@ async function resolveTicket() {
 function admin() {
   return `<div class="page-head"><h2>🛡️ Admin &amp; Safety</h2><p class="muted">Management area. Admin privileges are separate from family-tree membership.</p></div>
   <div class="grid">
-    <div class="card stat-card"><div class="muted">Users</div><div class="stat">${1284}</div></div>
+    <div class="card stat-card"><div class="muted">People in tree</div><div class="stat">${state.people.length}</div></div>
     <div class="card stat-card"><div class="muted">Duplicate Requests</div><div class="stat">${state.mergeRequests.length}</div></div>
     <div class="card stat-card"><div class="muted">Connections</div><div class="stat">${state.connections.length}</div></div>
   </div>
@@ -5801,27 +5804,67 @@ async function redeemTransferCode() {
   location.hash = "tree"; bootAuthenticatedApp();
 }
 
-/* ---------------- V11: production dashboard ---------------- */
+/* ---------------- Production dashboard (REAL data, main admin only) ----------------
+   Numbers come from the database (production_stats, checked on the server); every health line is a live test. */
+let prodCache = null; // { html, at }
+function prodHTML(c) {
+  const ok = "color:var(--sage)", warn = "color:var(--gold-deep)", bad = "color:#b3261e";
+  const n = v => (v === null || v === undefined) ? "—" : Number(v).toLocaleString("en-IN");
+  const row = (label, style, text) => `<div class="row"><span>${label}</span><b style="${style}">${text}</b></div>`;
+  const when = d => { try { return new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }); } catch (e) { return String(d); } };
+  const line = (label, r, okText) => r.ok ? row(label, ok, `✓ ${okText || "Healthy"} · ${r.ms} ms`) : row(label, bad, `✕ ${esc(r.err || "Failed").slice(0, 120)}`);
+  const d = c.db.ok ? (c.db.v || {}) : null;
+  let top = "", extra = "";
+  if (!c.db.ok) {
+    const denied = /not allowed|42501|permission/i.test(c.db.err || "");
+    const missing = /could not find|does not exist|PGRST202|404/i.test(c.db.err || "");
+    top = `<div class="card"><b style="${bad}">${denied ? "Access denied" : "Live numbers could not be loaded"}</b><p class="muted" style="margin:6px 0 0">${
+      denied ? "Sirf main admin ye page dekh sakta hai." : missing ? "Supabase SQL Editor me <b>production-dashboard.sql</b> ek baar run karo." : esc(c.db.err || "")}</p></div>`;
+  } else {
+    const off = d.rls_off || [];
+    top = `<div class="grid g3">
+      <div class="card stat-card"><span class="muted">Users</span><div class="stat">${n(d.users)}</div><div class="muted" style="font-size:12px">+${n(d.users_7d)} in last 7 days</div></div>
+      <div class="card stat-card"><span class="muted">Active (7 days)</span><div class="stat">${n(d.active_7d)}</div><div class="muted" style="font-size:12px">signed in this week</div></div>
+      <div class="card stat-card"><span class="muted">Family Trees</span><div class="stat">${n(d.trees)}</div><div class="muted" style="font-size:12px">${n(d.people)} people · ${n(d.claimed)} claimed</div></div>
+    </div>`;
+    extra = (d.open_tickets !== undefined ? row("Support tickets", d.open_tickets > 0 ? warn : ok, d.open_tickets > 0 ? `${n(d.open_tickets)} open` : "✓ None open") : "")
+      + row("Backups", d.last_backup ? ok : warn, d.last_backup ? `✓ Last mail sent ${esc(when(d.last_backup))}` : "⚠ No backup mail sent yet")
+      + row("Row Level Security", off.length ? bad : ok, off.length ? `✕ OFF on ${off.length} table(s): ${esc(off.join(", "))}` : `✓ On for all ${n(d.tables)} tables`)
+      + (d.db_size ? row("Database size", "", esc(d.db_size)) : "");
+  }
+  return `${top}<div class="card"><h3>Live checks</h3>
+    ${line("Database", c.db, "Healthy")}${line("Authentication", c.auth, "Healthy")}${line("Storage", c.store, "Healthy")}${line("Edge functions", c.fn, "Reachable")}${extra}
+    <p class="muted" style="font-size:12px;margin:10px 0 0">Checked ${esc(when(c.at))} · <a href="#" onclick="loadProduction(true);return false">Refresh</a></p></div>`;
+}
 function production() {
-  return `<div class="page-head"><h2>🚀 Production Dashboard</h2><p class="muted">System health and release pipeline.</p></div>
-  <div class="grid g3">
-    <div class="card stat-card"><span class="muted">Users</span><div class="stat">1,284</div></div>
-    <div class="card stat-card"><span class="muted">Family Trees</span><div class="stat">347</div></div>
-    <div class="card stat-card"><span class="muted">System</span><div class="stat ok">Healthy</div></div>
-  </div>
-  <div class="card"><h3>Production checks</h3>
-    <div class="row"><span>Database</span><b style="color:var(--sage)">✓ Healthy</b></div>
-    <div class="row"><span>Storage</span><b style="color:var(--sage)">✓ Healthy</b></div>
-    <div class="row"><span>Authentication</span><b style="color:var(--sage)">✓ Healthy</b></div>
-    <div class="row"><span>Backups</span><b style="color:var(--sage)">✓ Configured</b></div>
-    <div class="row"><span>RLS test suite</span><b style="color:var(--gold-deep)">⚠ Run before launch</b></div>
-  </div>
-  <div class="card"><h3>Release pipeline</h3>
-    <div class="row"><span>GitHub</span><b>Source</b></div>
-    <div class="row"><span>Vercel Preview</span><b>Testing</b></div>
-    <div class="row"><span>Vercel Production</span><b>Release</b></div>
-    <div class="row"><span>Supabase</span><b>Database + Auth + Storage</b></div>
-  </div>`;
+  const fresh = prodCache && Date.now() - prodCache.at < 30000;
+  if (!fresh) setTimeout(() => loadProduction(false), 0);
+  return `<div class="page-head"><h2>🚀 Production Dashboard</h2><p class="muted">Live numbers from your database. Only the main admin can see this page.</p></div>
+  <div id="prodBody">${prodCache ? prodCache.html : `<div class="card"><p class="muted">Loading live data…</p></div>`}</div>`;
+}
+async function loadProduction(force) {
+  const box = () => document.getElementById("prodBody");
+  if (!box() || !supabase) return;
+  if (force && !prodCache) box().innerHTML = `<div class="card"><p class="muted">Loading live data…</p></div>`;
+  const timed = async fn => {
+    const t0 = performance.now();
+    try { const v = await fn(); return { ok: true, ms: Math.round(performance.now() - t0), v }; }
+    catch (e) { return { ok: false, ms: Math.round(performance.now() - t0), err: String(e?.message || e?.code || e) }; }
+  };
+  const [db, auth, store, fn] = await Promise.all([
+    timed(async () => { const { data, error } = await supabase.rpc("production_stats"); if (error) throw error; return data; }),
+    timed(async () => { const { data, error } = await supabase.auth.getUser(); if (error || !data?.user) throw error || new Error("No session"); return true; }),
+    timed(async () => { const { error } = await supabase.storage.from("avatars").list("", { limit: 1 }); if (error) throw error; return true; }),
+    timed(async () => { // harmless request: the function answers 400 to it, which proves it is deployed and running
+      const { error } = await supabase.functions.invoke("username-auth", { body: { action: "ping" } });
+      const st = error?.context?.status;
+      if (error && (/Fetch|Relay/i.test(error.name || "") || st === 404 || st >= 500)) throw new Error(st ? `HTTP ${st}` : "Not reachable");
+      return true;
+    })
+  ]);
+  const html = prodHTML({ db, auth, store, fn, at: Date.now() });
+  prodCache = { html, at: Date.now() };
+  if (box()) box().innerHTML = html;
 }
 
 /* ---- GEDCOM import ---- */
@@ -6326,7 +6369,8 @@ async function loadProductionState(user) {
     Promise.resolve(supabase.rpc('my_incoming_connections')).catch(() => ({ error: true })),
     Promise.resolve(supabase.rpc('my_incoming_join_requests')).catch(() => ({ error: true })),
     loadSupportTickets(user).catch(e => { logErr('loadSupportTickets', e); state.tickets = []; }),
-    loadAdminNotes(user)
+    loadAdminNotes(user),
+    Promise.resolve(supabase.rpc('is_main_admin')).catch(() => ({ data: false }))
   ]);
   pre.catch(() => {}); // errors are re-thrown where the results are used below
   const { data: members, error: me } = await supabase.from('tree_members').select('person_id, role').eq('tree_id', treeId); if (me) throw me;
@@ -6346,7 +6390,7 @@ async function loadProductionState(user) {
     }
   }
   // Relatives linked from OTHER trees (e.g. a child added by the spouse in their own tree) - one hop only, read-only here.
-  const [postsR, eventsR, mergesR, connsR, staffR, adminR, relR, extR, icR, incR, ijR] = await pre;
+  const [postsR, eventsR, mergesR, connsR, staffR, adminR, relR, extR, icR, incR, ijR, , , mainAdminR] = await pre;
   let extRels = [];
   try {
     const { data: ext, error: xe } = extR;
@@ -6365,6 +6409,7 @@ async function loadProductionState(user) {
   const staff = staffR;
   const admin = adminR;
   state.account.role = admin.data?.role || (staff.data ? 'support' : 'member');
+  state.account.mainAdmin = mainAdminR?.data === true;
   if (state.account.role !== 'member') startSupportPoll();
   const peopleById = Object.fromEntries(people.map(p=>[p.id,p]));
   state.people = people.map(p=>({id:p.id,created_at:p.created_at,personCode:p.person_code,name:p.full_name,gender:p.gender,status:p.status,dob:p.dob,mobile:p.mobile,email:p.email,avatar_url:p.avatar_url,me:p.claimed_by===user.id,claimed_by:p.claimed_by,created_by:p.created_by,privacy:'Family only',nickname:p.nickname,showNickname:p.show_nickname,birthPlace:p.birth_place,currentPlace:p.current_place,lifeStatus:p.life_status,details:p.details||{},treeRole:memberRoleById[p.id]||(p.claimed_by===user.id?'owner':'member'),savedRole:memberRoleById[p.id],external:!!p.__external}));
