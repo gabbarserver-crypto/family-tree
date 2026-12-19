@@ -484,7 +484,7 @@ function computeDefaultGenerations(rootId) {
 
 function computeGenerations(rootId) {
   if (branchView) return computeBranchGenerations(branchView.id);
-  if (!treeViewing) return computeDefaultGenerations(rootId);
+  if (!treeViewing || treeViewing.defaultRules) return computeDefaultGenerations(rootId);
   const gen = { [rootId]: 0 };
   const queue = [rootId];
   while (queue.length) {
@@ -2389,7 +2389,9 @@ async function openPersonTree(id) {
      tree (e.g. her daughter, her brother, her parents). In that case use the family tree I already have loaded as the
      source, with HER as the centre: the normal tree rules then show her parents, brother(s) + their wives, husband and
      children, and the tree icon appears on every relative who has parents of their own recorded. */
+  let usedFallback = false;
   if (!rels.some(r => r.from === p.id || r.to === p.id)) {
+    usedFallback = true;
     const base = treeViewing ? treeViewing.backup : { people: state.people, relationships: state.relationships };
     const known = new Set(people.map(x => x.id));
     (base.people || []).forEach(q => {
@@ -2406,7 +2408,8 @@ async function openPersonTree(id) {
   if (!treeViewing) treeViewing = { trail: [], backup: { people: state.people, relationships: state.relationships, treeCenterId, treeExpanded, treeScale } };
   treeViewing.trail = treeViewing.trail || [];
   if (treeViewing.ownerId && treeViewing.ownerId !== p.id)
-    treeViewing.trail.push({ ownerId: treeViewing.ownerId, ownerName: treeViewing.ownerName, people: state.people, relationships: state.relationships, treeCenterId, treeScale });
+    treeViewing.trail.push({ ownerId: treeViewing.ownerId, ownerName: treeViewing.ownerName, people: state.people, relationships: state.relationships, treeCenterId, treeScale, defaultRules: !!treeViewing.defaultRules });
+  treeViewing.defaultRules = usedFallback; // borrowed family data -> show only HER relatives (normal rules), not the whole family
   treeViewing.ownerId = p.id;
   treeViewing.ownerName = p.name;
   state.people = people;
@@ -2419,7 +2422,7 @@ async function openPersonTree(id) {
 function treeViewBack() {
   const t = treeViewing && treeViewing.trail && treeViewing.trail.pop();
   if (!t) { exitTreeView(); return; }
-  treeViewing.ownerId = t.ownerId; treeViewing.ownerName = t.ownerName;
+  treeViewing.ownerId = t.ownerId; treeViewing.ownerName = t.ownerName; treeViewing.defaultRules = !!t.defaultRules;
   state.people = t.people; state.relationships = t.relationships;
   treeExpanded = new Set(); treeCenterId = t.treeCenterId; treeScale = t.treeScale || 1;
   go("tree"); requestAnimationFrame(drawTreeConnectors);
