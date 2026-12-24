@@ -75,7 +75,15 @@ a{color:var(--plum)}
 .avatar.gold{background:var(--gold-tint);color:var(--gold-deep)}
 
 .layout{display:flex;flex:1;min-height:0}
-.sidebar{width:236px;background:var(--paper-raised);border-right:1px solid var(--line);padding:18px 12px;flex-shrink:0;position:sticky;top:64px;align-self:flex-start;height:calc(100vh - 64px);height:calc(100dvh - 64px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.sidebar{width:236px;flex-shrink:0;position:sticky;top:64px;z-index:15;align-self:flex-start;height:calc(100vh - 64px);height:calc(100dvh - 64px);transition:width .2s ease}
+.sidebar-panel{position:absolute;top:0;bottom:0;left:0;width:100%;background:var(--paper-raised);border-right:1px solid var(--line);padding:12px 12px 18px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;transition:width .2s ease,box-shadow .2s ease}
+.sidebar .nav,.sidebar .navgroup-label{white-space:nowrap;overflow:hidden}
+.sidebar .nav .ic{flex-shrink:0}
+.sidebar .nav span:last-child,.sidebar .navgroup-label{transition:opacity .15s}
+.sidebar-toggle{display:flex;align-items:center;justify-content:center;width:32px;height:32px;margin:0 0 8px auto;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--plum);transition:background .15s,margin .2s}
+.sidebar-toggle:hover{background:var(--plum-tint)}
+.sidebar-toggle svg{transition:transform .2s}
+.sidebar.collapsed{width:68px}
 .navgroup{margin-bottom:16px}
 .navgroup-label{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-soft);font-weight:700;padding:0 12px;margin-bottom:6px}
 .nav{
@@ -88,6 +96,18 @@ a{color:var(--plum)}
 .nav.active{background:var(--plum);color:#fff}
 .nav.logout{margin-top:8px;color:var(--terracotta)}
 .nav.logout:hover{background:var(--terracotta-tint)}
+
+.sidebar.collapsed .nav span:last-child{opacity:0}
+.sidebar.collapsed .navgroup-label{opacity:0}
+.sidebar.collapsed .sidebar-toggle{margin-right:6px}
+.sidebar.collapsed .sidebar-toggle svg{transform:rotate(180deg)}
+/* keyboard users get the same peek as mouse users */
+.sidebar.collapsed:has(:focus-visible) .sidebar-panel{width:236px;box-shadow:8px 0 28px rgba(35,20,50,.18)}
+.sidebar.collapsed:has(:focus-visible) :is(.nav span:last-child,.navgroup-label){opacity:1}
+@media (hover:hover){
+  .sidebar.collapsed:not(.no-peek):hover .sidebar-panel{width:236px;box-shadow:8px 0 28px rgba(35,20,50,.18)}
+  .sidebar.collapsed:not(.no-peek):hover :is(.nav span:last-child,.navgroup-label){opacity:1}
+}
 
 .content{flex:1;min-width:0;padding:26px 28px 100px;max-width:1180px;margin:0 auto;width:100%}
 /* tree page: use the full width next to the sidebar instead of the 1180px reading column */

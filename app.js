@@ -593,6 +593,27 @@ function navHTML(page, withLogout = true) {
     g.items.map(([id, label, icon]) => navItem(id, label, icon, page)).join("")
   }</div>`).join("") + (withLogout ? `<button class="nav logout" onclick="logout()"><span class="ic">🚪</span><span>Logout</span></button>` : "");
 }
+/* Desktop sidebar: the toggle collapses it to an icon rail; hovering the rail opens it over the page. The choice is remembered on this device. */
+const SIDEBAR_KEY = "ft-sidebar-collapsed";
+let sidebarCollapsed = false;
+try { sidebarCollapsed = localStorage.getItem(SIDEBAR_KEY) === "1"; } catch (_) {}
+function sidebarHTML(page) {
+  const label = sidebarCollapsed ? "Menu khula rakhein" : "Menu chhota karein";
+  return `<aside class="sidebar${sidebarCollapsed ? " collapsed" : ""}" onmouseleave="this.classList.remove('no-peek')"><div class="sidebar-panel">
+    <button type="button" class="sidebar-toggle" title="${label}" aria-label="${label}" aria-expanded="${!sidebarCollapsed}" onclick="toggleSidebar(this)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    ${navHTML(page)}</div></aside>`;
+}
+function toggleSidebar(btn) {
+  sidebarCollapsed = !sidebarCollapsed;
+  try { localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed ? "1" : "0"); } catch (_) {}
+  const bar = btn.closest(".sidebar");
+  bar.classList.toggle("collapsed", sidebarCollapsed);
+  bar.classList.toggle("no-peek", sidebarCollapsed);   // the mouse is still over it: stay shut until it leaves
+  const label = sidebarCollapsed ? "Menu khula rakhein" : "Menu chhota karein";
+  btn.title = label; btn.setAttribute("aria-label", label); btn.setAttribute("aria-expanded", String(!sidebarCollapsed));
+  btn.blur();
+  setTimeout(() => window.dispatchEvent(new Event("resize")), 220);   // page width changed
+}
 function navItem(id, label, icon, page) {
   const ic = String(icon).startsWith("img:") ? `<img class="nav-img" src="${esc(String(icon).slice(4))}" alt="" width="22" height="22">` : icon;   // "img:/path.png" = picture icon
   return `<button class="nav ${page === id ? "active" : ""}" onclick="go('${jsq(id)}')"><span class="ic">${ic}</span><span>${label}</span></button>`;
@@ -1229,7 +1250,7 @@ function render() {
       </div>
     </header>
     <div class="layout">
-      <aside class="sidebar">${navHTML(page)}</aside>
+      ${sidebarHTML(page)}
       <main class="content${page === "tree" ? " content-wide" : ""}">${joinBannerHTML()}${pageView(page)}</main>
     </div>
     <nav class="bottomnav">${BOTTOM_TABS.map(id => flatNav.find(x => x[0] === id)).filter(Boolean).map(([id, label, icon]) => navItem(id, BOTTOM_LABELS[id] || label, icon, navPage).replace("</button>", id === "wall" ? '<i class="dm-badge dm-dot" hidden></i></button>' : "</button>")).join("")}<button class="nav ${BOTTOM_TABS.includes(navPage) ? "" : "active"}" onclick="openMoreMenu()" aria-label="More pages"><span class="ic">☰</span><span>More</span></button></nav>
@@ -6067,6 +6088,7 @@ async function importGedcomPicked(inputEl) {
    scoped to the module — they are NOT attached to window automatically
    the way classic <script> globals are. */
 Object.assign(window, {
+  toggleSidebar,
   setLoginTab, setLoginMode, submitLogin, openSetPassword, saveNewPassword, openSetUsername, saveUsername,
   enableWebPushClick, restoreDeleted,
   relPickerResults, relChoosePerson, relPickThumb, invHeadResults, invPickHead,
