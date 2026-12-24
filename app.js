@@ -575,7 +575,7 @@ const NAV = [
     ["importGed", "Import/Export", "🔄"], ["relationship", "Relationship", "🔗"], ["horoscope", "Horoscope", "img:/assets/horoscope-icon.png"]
   ]},
   { group: "Social", items: [
-    ["wall", "Family Wall", "📝"], ["events", "Events", "📅"], ["invitations", "Invitation Checklist", "✉️"], ["sharing", "Connections", "🤝"], ["games", "Games", "🎮"]
+    ["wall", "Family Wall", "📝"], ["events", "Events", "📅"], ["invitations", "Invitation Checklist", "✉️"], ["friends", "Friends", "🧑‍🤝‍🧑"], ["sharing", "Connections", "🤝"], ["games", "Games", "🎮"]
   ]},
   { group: "Account", items: [
     ["profile", "My Profile", "👤"], ["support", "Support", "🎧"]
@@ -616,7 +616,7 @@ function toggleSidebar(btn) {
 }
 function navItem(id, label, icon, page) {
   const ic = String(icon).startsWith("img:") ? `<img class="nav-img" src="${esc(String(icon).slice(4))}" alt="" width="22" height="22">` : icon;   // "img:/path.png" = picture icon
-  return `<button class="nav ${page === id ? "active" : ""}" onclick="go('${jsq(id)}')"><span class="ic">${ic}</span><span>${label}</span></button>`;
+  return `<button class="nav ${page === id ? "active" : ""}" onclick="go('${jsq(id)}')"><span class="ic">${ic}</span><span>${label}${id === "friends" && friendRequestCount() ? ` (${friendRequestCount()})` : ""}</span></button>`;
 }
 /* Phones: the sidebar is hidden, so every page that is not a bottom tab lives in this "More" sheet. */
 const BOTTOM_TABS = ["home", "tree", "people", "wall", "horoscope"];   // Chat is inside the Wall feed now
@@ -1261,6 +1261,7 @@ function render() {
   if (page === "invitations" && state.treeId && invitationLoadedTreeId !== state.treeId) { invitationLoadedTreeId = state.treeId; requestAnimationFrame(loadPrivateInvitations); }
   if (page === "horoscope") { requestAnimationFrame(loadHoroscope); requestAnimationFrame(loadAstroKundli); }
   if (page === "editlog") requestAnimationFrame(editlogInit);
+  if (page === "friends") requestAnimationFrame(friendsAfterRender);
   if (page === "merge") mergeInitSelects();
   if (page === "profile") requestAnimationFrame(() => loadMemories(activeProfileId || me()?.id));
   refreshDmBadge();
@@ -1270,7 +1271,7 @@ function switchRole() {}
 function pageView(p) {
   const map = {
     home, tree, add, addRelative, people, merge, relationship, profile: () => profile(activeProfileId || me().id),
-    wall, events: eventsPage, invitations: invitationsPage, sharing, support, admin, treeAdmins: people, importGed, horoscope: horoscopePage, editlog: editlogPage, games: gamesPage
+    wall, friends: friendsPage, events: eventsPage, invitations: invitationsPage, sharing, support, admin, treeAdmins: people, importGed, horoscope: horoscopePage, editlog: editlogPage, games: gamesPage
   };
   if (p === "admin" && !isStaff()) return accessDenied();
   if (p === "editlog" && !canEditTree()) return accessDenied("Tree admin access required", "Only this tree's owner or admins can see the activity log.");
@@ -2310,7 +2311,7 @@ function treeBranch() {
   const banner = treeViewing ? `<div class="tree-view-banner"><img src="/assets/tree-icon.png" alt=""><span>Aap <b>${esc(treeViewing.ownerName)}</b> ki tree dekh rahe hain (sirf dekhne ke liye). Aapki apni tree chhupi hui hai.</span>${treeViewing.trail && treeViewing.trail.length ? `<button type="button" class="ghost" onclick="treeViewBack()">← Pichli tree</button>` : ""}<button type="button" class="primary" onclick="exitTreeView()">← Meri tree par wapas</button></div>` : "";
   const bp = branchView && personById(branchView.id);
   const banner2 = bp ? `<div class="tree-view-banner"><span><b>${esc(bp.name)}</b> ki family tree (unke parents, bhai-behen, unke bachhe aur sab ke bachhe)</span><button type="button" class="primary" onclick="exitBranch()">← Meri tree par wapas</button></div>` : "";
-  return `<div class="tree-canvas" id="treeCanvas">
+  return `${treeViewing?.friend ? banner : ""}<div class="tree-canvas" id="treeCanvas">
     <div class="tree-sizer" id="treeSizer"><div class="tree-stage${royalOn() ? " royal" : ""}" id="treeStage">
       <svg id="treeLines" style="position:absolute;top:0;left:0;pointer-events:none;overflow:visible"></svg>
       ${rows || "<p class='muted'>No relationships recorded yet — tap the ＋ badge on your card to start the graph.</p>"}
@@ -2343,7 +2344,7 @@ function branchNode(p, isCenter) {
   const addBadge = canAddRelativeTo(p.id) ? `<button type="button" class="tree-badge left${expanded ? " open" : ""}" title="${expanded ? "Close" : "Add relative"}" onclick="event.stopPropagation();toggleTreeExpand('${jsq(p.id)}')">${expanded ? "✕" : "＋"}</button>` : "";
   // Top-right badge is ALWAYS the tree logo. If the person has their OWN account/tree, clicking opens (and shows) their tree
   // instead of mine; otherwise it just centres the tree on that person.
-  const ownTree = !!supabase && !!currentUser && !!p.claimed_by && (treeViewing ? true : p.claimed_by !== currentUser.id);
+  const ownTree = !treeViewing?.friend && !!supabase && !!currentUser && !!p.claimed_by && (treeViewing ? true : p.claimed_by !== currentUser.id);
   const backToMine = ownTree && treeViewing && p.claimed_by === currentUser.id;
   const branchable = !ownTree && !treeViewing && hidesParents(p.id);
   const isBranchRoot = !!branchView && branchView.id === p.id;
@@ -4322,6 +4323,12 @@ async function wallDeletePost(id, ctx) {
 let popupPersonId = null;
 function openProfilePopup(id) {
   const p = personById(id); if (!p) return;
+  if (treeViewing?.friend) {
+    profileModalShell(`<div class="modal-head"><h3>Profile</h3><button type="button" class="ghost" aria-label="Close" onclick="closeEditProfile()">✕</button></div>
+    <div class="modal-body"><div style="display:flex;gap:14px;align-items:center">${avatarHTML(p, "lg")}<div><div style="font-family:var(--font-display);font-size:20px;font-weight:700">${esc(p.name)}</div>
+    <div class="muted" style="font-size:12.5px">${p.id === me().id ? "Aapke friend" : esc(deriveRelationship(me().id, p.id).label) + " · " + esc(me().name) + " ke"}</div></div></div></div>`);
+    return;
+  }
   popupPersonId = id;
   profileModalOrigin = "view";
   profileModalLocked = false;
@@ -5714,7 +5721,7 @@ function sharing() {
       <span style="display:flex;gap:8px"><button class="primary" onclick="approveIncoming('${esc(r.request_id)}')">Accept</button><button class="ghost" onclick="rejectIncoming('${esc(r.request_id)}')">Decline</button></span></div>`;
   }).join("")}</div>` : ""}
   <div class="card"><h3>Connections</h3>${state.connections.map((c, i) => `<div class="row"><span><b>${esc(c.name)}</b><br><span class="muted" style="font-size:12.5px">${c.relation}</span></span>${c.status === "connected" ? '<span class="muted">Connected</span>' : `<button class="secondary" onclick="acceptConnection(${i})">Accept</button>`}</div>`).join("") || "<p class='muted'>No connections yet.</p>"}</div>
-  <div class="card"><h3>Privacy rule</h3><p>🔒 A social connection does not automatically grant access to a private family tree. Access follows the tree's permissions.</p></div>`;
+  <div class="card"><h3>Privacy rule</h3><p>🔒 A social connection does not automatically grant access to a private family tree. Access follows the tree's permissions. Accepted friends (Friends page) can view your tree and timeline, read-only.</p></div>`;
 }
 function shareId(id) { navigator.clipboard?.writeText(id).catch(() => {}); toast("Person ID copied: " + id); }
 function invite() { const x = document.getElementById("inviteContact").value.trim(); if (!x) { toast("Enter mobile or email"); return; } toast("Invite sent to " + x); }
@@ -5735,6 +5742,107 @@ async function rejectIncoming(requestId) {
   render();
 }
 function acceptConnection(i) { state.connections[i].status = "connected"; save(); go("sharing"); }
+
+/* ---------------- Friends: add by Person ID, then view their timeline + tree (needs supabase/supabase-friends.sql) ---------------- */
+function friendErr(e) { const m = e?.message || ""; return /schema cache|does not exist|could not find/i.test(m) ? "Pehle Supabase mein supabase-friends.sql run karein" : (m || "Something went wrong"); }
+const friendById = uid => (state.friends || []).find(f => f.user_id === uid && f.status === "accepted");
+const friendRequestCount = () => (state.friends || []).filter(f => f.status === "pending" && f.incoming).length;
+async function loadFriends() {
+  if (!supabase || !currentUser) return "Sign in karein";
+  const before = friendRequestCount();
+  const { data, error } = await supabase.rpc("my_friends");
+  if (error) return friendErr(error);
+  state.friends = data || [];
+  if (friendRequestCount() > before) toast(`${friendRequestCount()} friend request. "Friends" page dekhein`);
+  return "";
+}
+function friendsPage() {
+  const uid = (location.hash || "").split("/")[1];
+  if (uid) return `<div class="page-head"><h2 id="friendName">Timeline</h2><div class="actions" id="friendHeadActions"><button type="button" class="ghost" onclick="go('friends')">← Friends</button></div></div><div class="card"><div id="friendTimeline"><p class="muted">Loading…</p></div></div>`;
+  return `<div class="page-head"><h2>Friends</h2><p class="muted">Person ID se friend add karein. Accept hone ke baad dono ek-dusre ki timeline aur family tree dekh sakte hain (sirf dekhne ke liye).</p></div>
+  <div class="card"><h3>Add friend</h3>
+    <form onsubmit="event.preventDefault();addFriend(this)"><div class="field"><label>Friend ki Person ID</label><input name="code" placeholder="e.g. P-20899" autocomplete="off" required></div>
+    <button class="primary" type="submit" style="margin-top:10px">Send request</button></form>
+    <p class="muted" style="margin-top:10px">Aapki ID: <b>${esc(myself()?.personCode || "")}</b> <button type="button" class="ghost" onclick="shareId('${jsq(myself()?.personCode || "")}')">Copy</button></p>
+  </div>
+  <div id="friendsBox" style="margin-top:14px">${friendsListHTML()}</div>`;
+}
+function friendsListHTML() {
+  const all = state.friends || [];
+  const row = (f, buttons) => `<div class="row"><span style="display:flex;gap:10px;align-items:center">${avatarHTML({ id: f.user_id, name: f.name || f.person_code || "?", avatar_url: f.avatar_url })}<span><b>${esc(f.name || f.person_code || "Friend")}</b><br><span class="muted" style="font-size:12.5px">${esc(f.person_code || "")}</span></span></span><span style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${buttons}</span></div>`;
+  const incoming = all.filter(f => f.status === "pending" && f.incoming), sent = all.filter(f => f.status === "pending" && !f.incoming), friends = all.filter(f => f.status === "accepted");
+  return `${incoming.length ? `<div class="card"><h3>Friend requests</h3><p class="muted" style="font-size:12.5px">Accept karne par yeh aapki timeline aur family tree dekh sakenge.</p>${incoming.map(f => row(f, `<button type="button" class="primary" onclick="respondFriend('${jsq(f.id)}',true)">Accept</button><button type="button" class="ghost" onclick="respondFriend('${jsq(f.id)}',false)">Decline</button>`)).join("")}</div>` : ""}
+  <div class="card"><h3>My friends</h3>${friends.map(f => row(f, `<button type="button" class="secondary" onclick="go('friends/${jsq(f.user_id)}')">📝 Timeline</button><button type="button" class="secondary" onclick="openFriendTree('${jsq(f.user_id)}')">🌳 Tree</button><button type="button" class="ghost" onclick="removeFriend('${jsq(f.id)}',true)">Unfriend</button>`)).join("") || '<p class="muted">Abhi koi friend nahi hai.</p>'}</div>
+  ${sent.length ? `<div class="card"><h3>Sent requests</h3>${sent.map(f => row(f, `<button type="button" class="ghost" onclick="removeFriend('${jsq(f.id)}')">Cancel</button>`)).join("")}</div>` : ""}`;
+}
+async function friendsAfterRender() {
+  const uid = (location.hash || "").split("/")[1];
+  const err = await loadFriends();
+  if (uid) { loadFriendTimeline(uid, err); return; }
+  const box = document.getElementById("friendsBox"); if (!box) return;
+  box.innerHTML = err ? `<div class="card"><p class="muted">${esc(err)}</p></div>` : friendsListHTML();
+}
+async function loadFriendTimeline(uid, err) {
+  const here = () => (location.hash || "") === "#friends/" + uid && document.getElementById("friendTimeline");
+  const f = friendById(uid);
+  if (!here()) return;
+  if (err || !f) { here().innerHTML = `<p class="muted">${esc(err || "Aap dono friends nahi hain")}</p>`; return; }
+  document.getElementById("friendName").textContent = (f.name || "Friend") + " ki timeline";
+  document.getElementById("friendHeadActions").insertAdjacentHTML("beforeend", `<button type="button" class="secondary" onclick="openFriendTree('${jsq(uid)}')">🌳 Family tree</button>`);
+  const { data, error } = await supabase.rpc("friend_timeline", { p_user: uid });
+  const box = here(); if (!box) return;
+  if (error) { box.innerHTML = `<p class="muted">${esc(friendErr(error))}</p>`; return; }
+  box.innerHTML = (data || []).map(friendPostHTML).join("") || '<p class="muted">Timeline par abhi koi post nahi hai.</p>';
+  wallHydrateMedia(box);
+}
+function friendPostHTML(m) { // read-only version of a wall post
+  const media = Array.isArray(m.media) ? m.media : [];
+  const mediaHTML = media.length ? `<div class="wall-media n${Math.min(media.length, 4)}">${media.map(x => x.type === "video"
+    ? `<video data-wm="${esc(x.path)}" controls playsinline preload="metadata"></video>`
+    : `<img data-wm="${esc(x.path)}" alt="Post photo" loading="lazy" onclick="wallViewImage(this.src)">`).join("")}</div>` : "";
+  return `<div class="wall-post"><div class="wall-post-head"><span><b>${esc(m.author_name || "Family member")}</b> <span class="muted">· ${esc(fmtDateTime(m.created_at))}</span></span></div>
+    ${m.body ? `<div class="wall-body">${esc(m.body)}</div>` : ""}${mediaHTML}${wallLocTagHTML(m)}
+    <div class="muted" style="font-size:12.5px;margin-top:8px">❤️ ${Number(m.like_count) || 0} · 💬 ${Number(m.comment_count) || 0}</div></div>`;
+}
+async function addFriend(form) {
+  if (!supabase || !currentUser) { toast("Sign in karein"); return; }
+  const { data, error } = await supabase.rpc("send_friend_request", { p_code: form.code.value.trim() });
+  if (error) { toast(friendErr(error)); return; }
+  form.reset(); toast(data === "accepted" ? "Ab aap friends hain" : "Request bhej di");
+  friendsAfterRender();
+}
+async function respondFriend(id, accept) {
+  const { error } = await supabase.rpc("respond_friend_request", { p_id: id, p_accept: accept });
+  if (error) { toast(friendErr(error)); return; }
+  toast(accept ? "Friend ban gaye" : "Request declined");
+  await loadFriends(); render();
+}
+async function removeFriend(id, confirmFirst) {
+  if (confirmFirst && !confirm("Unfriend karein? Dono ek-dusre ki timeline aur tree nahi dekh payenge.")) return;
+  const { error } = await supabase.rpc("remove_friend", { p_id: id });
+  if (error) { toast(friendErr(error)); return; }
+  await loadFriends(); render();
+}
+async function openFriendTree(uid) {
+  if (!supabase || !currentUser) return;
+  toast("Tree khul rahi hai…");
+  const { data, error } = await supabase.rpc("friend_tree", { p_user: uid });
+  if (error) { toast(friendErr(error)); return; }
+  const people = (data.persons || []).map(x => ({
+    id: x.id, personCode: x.person_code, name: x.full_name, gender: x.gender, status: x.status, dob: x.birth_year ? String(x.birth_year) : null,
+    avatar_url: x.avatar_url, me: false, privacy: "Family only", lifeStatus: x.life_status, details: x.details || {}, treeRole: "member", external: true
+  }));
+  const owner = people.find(p => p.id === data.focus_person_id);
+  if (!owner) { toast("Inki tree abhi nahi bani"); return; }
+  exitTreeView(false);
+  treeViewing = { friend: true, trail: [], ownerId: owner.id, ownerName: owner.name, defaultRules: false,
+    backup: { people: state.people, relationships: state.relationships, treeCenterId, treeExpanded, treeScale } };
+  state.people = people;
+  state.relationships = (data.relationships || []).filter(r => people.some(p => p.id === r.person_a_id) && people.some(p => p.id === r.person_b_id))
+    .map(r => ({ id: r.id, from: r.person_a_id, to: r.person_b_id, type: r.relationship_type, status: "active" }));
+  treeExpanded = new Set(); treeCenterId = owner.id; treeScale = 1;
+  go("tree");
+}
 
 /* ---------------- V11 Support: tickets ---------------- */
 /* ---------------- support desk: tickets + their messages ---------------- */
@@ -6096,6 +6204,7 @@ Object.assign(window, {
   toggleTheme,
   setHoroscope, loadHoroscope, openHoroscope, openAstroSage, loadAstroKundli, astroGeoSearch, astroGeoPick, astroGeoClear, setHoroCity, tarotDraw, wallPickMedia, wallRemoveFile, wallViewImage, wallMediaShare, wallMediaDownload, wallSaveMedia,
   avatarFallback, sendChat, chatKey,
+  addFriend, respondFriend, removeFriend, openFriendTree,
   openPersonTree, exitTreeView, openBranch, exitBranch,
   openChangeEmail, saveNewEmail,
   acceptConnection, addRelative, approveMerge, centerTree, changePhoto, compareMerge, mergeSelectedGroups, mergePickSearch, mergePickChoose, mergePickKey,
@@ -6578,6 +6687,7 @@ async function loadProductionState(user) {
   state.incomingClaims = icR.error ? [] : (icR.data || []);
   state.incoming = incR.error ? [] : (incR.data || []);
   state.incomingJoins = ijR.error ? [] : (ijR.data || []);
+  loadFriends().then(() => { if (friendRequestCount()) render(); }).catch(e => logErr("loadFriends", e));   // menu count; not awaited so login stays fast
   markPersonsPersisted();
   startNotifPoll();
   initNativePush();
