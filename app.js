@@ -1262,6 +1262,7 @@ function render() {
   if (page === "horoscope") { requestAnimationFrame(loadHoroscope); requestAnimationFrame(loadAstroKundli); }
   if (page === "editlog") requestAnimationFrame(editlogInit);
   if (page === "friends") requestAnimationFrame(friendsAfterRender);
+  if (page === "invitations") loadFriends().then(() => { const b = document.getElementById("invFriends"); if (b) b.innerHTML = invFriendsHTML(); });   // only this box, so typed fields survive
   if (page === "merge") mergeInitSelects();
   if (page === "profile") requestAnimationFrame(() => loadMemories(activeProfileId || me()?.id));
   refreshDmBadge();
@@ -5414,18 +5415,34 @@ function invPickHead(id) {
   const pv = document.getElementById("invHeadPreview");
   if (pv) pv.textContent = mem.length ? `${mem.length} add honge (${mem.length - kids} adult + ${kids} child): ${mem.map(x => x.name).join(", ")}` : "Ye family pehle se add hai.";
 }
+/* Friends on the guest list. A friend is not a tree member, so their account id is stored as person_id: that stops duplicates. */
+function invFriendsHTML() {
+  const list = (state.friends || []).filter(f => f.status === "accepted"), added = invAddedIds();
+  const rows = list.map(f => `<div class="inv-guest-row"><div style="display:flex;gap:10px;align-items:center;min-width:0">${avatarHTML({ id: f.user_id, name: f.name || "Friend", avatar_url: f.avatar_url })}<div class="inv-guest-main"><strong>${esc(f.name || "Friend")}</strong><small>${esc(f.person_code || "")}</small></div></div>${added.has(f.user_id) ? '<span class="muted">✓ Added</span>' : `<button type="button" class="secondary" onclick="invitationAddFriend('${jsq(f.user_id)}')">＋ Add</button>`}</div>`).join("");
+  const left = list.filter(f => !added.has(f.user_id)).length;
+  return `<div class="inv-section-head" style="margin-top:0"><h4>🧑‍🤝‍🧑 Add friends</h4>${left > 1 ? '<button type="button" class="ghost" onclick="invitationAddFriend()">Sab add karein</button>' : ""}</div>
+    <div class="inv-guest-list" style="max-height:260px;overflow-y:auto">${rows || `<p class="muted">Abhi koi friend nahi hai. <a href="#friends">Friend add karein</a></p>`}</div>`;
+}
+async function invitationAddFriend(uid) {   // no uid = every friend not yet on this list
+  const added = invAddedIds();
+  const rows = (state.friends || []).filter(f => f.status === "accepted" && !added.has(f.user_id) && (!uid || f.user_id === uid))
+    .map(f => ({ person_id: f.user_id, guest_name: (f.name || f.person_code || "Friend").slice(0, 120), age_group: "adult" }));
+  if (!rows.length) return toast("Pehle se add hain");
+  await invitationAddRows(rows);
+}
 function invitationsPage() {
   const ev=privateInvitationEvents.find(x=>x.id===activeInvitationId)||privateInvitationEvents[0]; if(ev) activeInvitationId=ev.id;
   const guests=ev?privateInvitationGuests.filter(x=>x.invitation_id===ev.id):[];
   const counts={total:guests.length,adults:guests.filter(x=>x.age_group!=="child").length,children:guests.filter(x=>x.age_group==="child").length};
   const events=privateInvitationEvents.map(x=>'<option value="'+esc(x.id)+'" '+(ev&&ev.id===x.id?'selected':'')+'>'+esc(x.title)+' · '+esc(x.invitation_date)+'</option>').join("");
-  const rows=guests.map(g=>'<div class="inv-guest-row"><div class="inv-guest-main"><strong>'+esc(g.guest_name)+'</strong><small>'+(g.is_family_head?'Family head':g.age_group==='child'?'Child':'Adult')+'</small><small>'+esc(g.mobile||'Mobile not added')+(g.location?' · '+esc(g.location):'')+'</small></div><div class="inv-guest-actions"><select aria-label="Invitation status" onchange="invitationSetStatus(\''+g.id+'\',this.value)">'+['pending','sent','accepted','declined'].map(s=>'<option value="'+s+'" '+(s===(g.invitation_status||'pending')?'selected':'')+'>'+({pending:'Pending',sent:'Sent',accepted:'Accepted',declined:'Declined'}[s])+'</option>').join("")+'</select><button class="ghost" onclick="invitationRemoveGuest(\''+g.id+'\')">✕</button></div></div>').join("");
+  const rows=guests.map(g=>'<div class="inv-guest-row"><div class="inv-guest-main"><strong>'+esc(g.guest_name)+'</strong><small>'+(friendById(g.person_id)?'Friend':g.is_family_head?'Family head':g.age_group==='child'?'Child':'Adult')+'</small><small>'+esc(g.mobile||'Mobile not added')+(g.location?' · '+esc(g.location):'')+'</small></div><div class="inv-guest-actions"><select aria-label="Invitation status" onchange="invitationSetStatus(\''+g.id+'\',this.value)">'+['pending','sent','accepted','declined'].map(s=>'<option value="'+s+'" '+(s===(g.invitation_status||'pending')?'selected':'')+'>'+({pending:'Pending',sent:'Sent',accepted:'Accepted',declined:'Declined'}[s])+'</option>').join("")+'</select><button class="ghost" onclick="invitationRemoveGuest(\''+g.id+'\')">✕</button></div></div>').join("");
   return '<div class="page-head"><h2>✉️ Private Invitation Checklist</h2><p class="muted">Pehle relatives add karein, phir manual guests. Guest list private rahegi.</p></div>'+
   '<div class="card inv-create"><h3>＋ Create invitation</h3><div class="inv-form-grid"><label>Event name<input id="invTitle" maxlength="120" placeholder="Family wedding"></label><label>Event date<input id="invDate" type="date"></label><label>Venue / location<input id="invVenue" maxlength="180" placeholder="Venue or city"></label></div><label>Private notes<textarea id="invNotes" rows="2" maxlength="1000"></textarea></label><button class="primary" onclick="invitationCreate()">Create checklist</button></div>'+
   '<div class="card"><div class="inv-section-head"><h3>Your invitations</h3><button class="ghost" onclick="invitationRefresh()">↻ Refresh</button></div><select id="invEventSelect" class="inv-event-select" onchange="invitationChoose(this.value)">'+(events||'<option value="">No invitations yet</option>')+'</select>'+
   (ev?'<div class="inv-summary"><span><b>'+counts.total+'</b><small>Total guests</small></span><span><b>'+counts.adults+'</b><small>Adults</small></span><span><b>'+counts.children+'</b><small>Children</small></span></div><p class="muted">'+esc(ev.invitation_date)+(ev.venue?' · '+esc(ev.venue):'')+'</p>'+
   '<div class="inv-add-grid"><section><h4>👨‍👩‍👧 Add relatives first</h4>'+invHeadFieldHTML()+'<button class="secondary" onclick="invitationAddFamily()">＋ Add head & dependents</button><p class="muted">Family head, spouse aur children ek saath add honge. Duplicate skip honge.</p></section>'+
   '<section><h4>＋ Add manually</h4><label>Guest name<input id="invGuestName" maxlength="120" placeholder="Guest full name"></label><div class="inv-form-grid"><label>Mobile<input id="invGuestMobile" type="tel" maxlength="20"></label><label>Location<input id="invGuestLocation" maxlength="160"></label></div><label>Age group<select id="invGuestAge"><option value="adult">Adult (18+)</option><option value="child">Child (under 18)</option></select></label><button class="secondary" onclick="invitationAddManual()">＋ Add guest</button></section></div>'+
+  '<div id="invFriends" style="border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px">'+invFriendsHTML()+'</div>'+
   '<div class="inv-section-head"><h4>Guest list</h4><span class="muted"><b>'+counts.total+'</b> members · '+counts.adults+' adult + '+counts.children+' child</span></div><div class="inv-guest-list">'+(rows||'<p class="muted">Abhi koi guest add nahi hua.</p>')+'</div><button class="ghost inv-delete" onclick="invitationDelete(\''+ev.id+'\')">Delete this invitation</button>':'<p class="muted">Checklist shuru karne ke liye event create karein.</p>')+'</div>';
 }
 function invitationRefresh() { invitationLoadedTreeId = state.treeId; loadPrivateInvitations(); }
@@ -6204,7 +6221,7 @@ Object.assign(window, {
   toggleTheme,
   setHoroscope, loadHoroscope, openHoroscope, openAstroSage, loadAstroKundli, astroGeoSearch, astroGeoPick, astroGeoClear, setHoroCity, tarotDraw, wallPickMedia, wallRemoveFile, wallViewImage, wallMediaShare, wallMediaDownload, wallSaveMedia,
   avatarFallback, sendChat, chatKey,
-  addFriend, respondFriend, removeFriend, openFriendTree,
+  invitationAddFriend, addFriend, respondFriend, removeFriend, openFriendTree,
   openPersonTree, exitTreeView, openBranch, exitBranch,
   openChangeEmail, saveNewEmail,
   acceptConnection, addRelative, approveMerge, centerTree, changePhoto, compareMerge, mergeSelectedGroups, mergePickSearch, mergePickChoose, mergePickKey,
