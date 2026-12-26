@@ -653,7 +653,7 @@ function toggleSidebar(btn) {
 }
 function navItem(id, label, icon, page) {
   const ic = String(icon).startsWith("img:") ? `<img class="nav-img" src="${esc(String(icon).slice(4))}" alt="" width="22" height="22">` : icon;   // "img:/path.png" = picture icon
-  return `<button class="nav ${page === id ? "active" : ""}" onclick="go('${jsq(id)}')"><span class="ic">${ic}</span><span>${label}${id === "friends" && friendRequestCount() ? ` (${friendRequestCount()})` : ""}</span></button>`;
+  return `<button class="nav ${page === id ? "active" : ""}" onclick="${id === "profile" ? "openMyProfile()" : `go('${jsq(id)}')`}"><span class="ic">${ic}</span><span>${label}${id === "friends" && friendRequestCount() ? ` (${friendRequestCount()})` : ""}</span></button>`;
 }
 /* Phones: the sidebar is hidden, so every page that is not a bottom tab lives in this "More" sheet. */
 const BOTTOM_TABS = ["home", "tree", "people", "wall", "horoscope"];   // Chat is inside the Wall feed now
@@ -2237,9 +2237,37 @@ function chartPanStart(e) {
 }
 
 function tree() { return treeStyle === "chart" ? treeChart() : treeBranch(); }
+/* ---- Shrink / expand a family: everything is open by default; the tree icon on a relative with children hides
+   (or shows again) their children and grandchildren, leaving just husband + wife. ---- */
+let treeFolded = new Set();   // people whose children are hidden right now
+let treeFoldable = new Set(); // people in the current view whose tree icon shrinks / expands
+function isFolded(id) { return [id, ...spousesOf(id)].some(x => treeFolded.has(x)); }
+function toggleFold(id) {
+  const key = nodeElId(id), el = document.getElementById(key), r0 = el ? el.getBoundingClientRect() : null;
+  if (isFolded(id)) [id, ...spousesOf(id)].forEach(x => treeFolded.delete(x)); else treeFolded.add(id);
+  refreshTreeInPlace(key, r0);
+}
+/* Takes the hidden people out of `gens` and remembers who can be shrunk. */
+function applyTreeFold(gens, centerId) {
+  const couple = coupleOf((branchView && branchView.id) || centerId);
+  const keep = new Set([...lineOf(centerId), ...(couple ? lineOf(couple.h) : [])]);   // never hide the focus person or their elders
+  const elders = new Set([...keep].filter(x => x !== centerId && !(couple && (x === couple.w || x === couple.h))));
+  treeFoldable = new Set(Object.keys(gens).filter(id => !elders.has(id) && !(branchView && branchView.id === id) &&
+    parentsOf(id).some(p => p in gens) && childrenOf(id).some(c => c in gens)));
+  const hidden = new Set();
+  const hideKidsOf = id => [id, ...spousesOf(id)].forEach(a => childrenOf(a).forEach(c => {
+    if (!(c in gens) || keep.has(c) || hidden.has(c)) return;
+    hidden.add(c);
+    spousesOf(c).forEach(s => { if (!keep.has(s) && !parentsOf(s).some(p => p in gens)) hidden.add(s); });
+    hideKidsOf(c);
+  }));
+  treeFoldable.forEach(id => { if (treeFolded.has(id)) hideKidsOf(id); });
+  hidden.forEach(id => delete gens[id]);
+  return gens;
+}
 function treeBranch() {
   const centerId = treeCenterId || me().id;
-  const gens = computeGenerations(centerId); // {personId: genIndex}
+  const gens = applyTreeFold(computeGenerations(centerId), centerId); // {personId: genIndex}
   const byGen = {};
   Object.entries(gens).forEach(([id, g]) => { (byGen[g] = byGen[g] || []).push(id); });
 
@@ -2413,7 +2441,11 @@ function branchNode(p, isCenter) {
   // The tree icon only shows when this person really HAS a tree of their own: an account/tree of their own, or their own parents
   // recorded (e.g. a wife whose mother/father are added). Otherwise there is nothing to open, so no icon.
   const hasOwnTree = ownTree || isBranchRoot || parentsOf(p.id).some(x => personById(x));
-  const centerBadge = hasOwnTree ? `<button type="button" class="tree-badge right own-tree" title="${badgeTitle}" onclick="event.stopPropagation();${badgeClick}"><img src="/assets/tree-icon-grey.png" alt="Tree"></button>` : "";
+  // Relative with children: the same icon shrinks / expands their family. Green = open, orange = shrunk.
+  const foldable = treeFoldable.has(p.id), folded = foldable && isFolded(p.id);
+  const centerBadge = foldable
+    ? `<button type="button" class="tree-badge right own-tree" style="background:${folded ? "#f08a24" : "#2e9e5b"};border-color:#fff" title="${folded ? "Bachhe dikhayein" : "Bachhe chhupayein"}" aria-expanded="${!folded}" onclick="event.stopPropagation();toggleFold('${jsq(p.id)}')"><img src="/assets/tree-icon-grey.png" alt="Tree" style="filter:brightness(0) invert(1)"></button>`
+    : hasOwnTree ? `<button type="button" class="tree-badge right own-tree" title="${badgeTitle}" onclick="event.stopPropagation();${badgeClick}"><img src="/assets/tree-icon-grey.png" alt="Tree"></button>` : "";
   const dodYear = p.details?.dod ? new Date(p.details.dod).getFullYear() : "";
   const years = p.dob ? `${new Date(p.dob).getFullYear()} –${dodYear ? " " + dodYear : ""}` : (dodYear ? `– ${dodYear}` : "–");
   return `<div class="branch-node ${p.me ? "me" : ""} ${isCenter && !p.me ? "me" : ""}${p.lifeStatus === "deceased" ? " gone" : ""}" id="${nodeElId(p.id)}" style="position:relative;cursor:pointer" title="View profile" onclick="openProfilePopup('${jsq(p.id)}')">
@@ -2421,7 +2453,7 @@ function branchNode(p, isCenter) {
     ${avatarHTML(p, "photo" + (p.status !== "unclaimed" ? " claimed" : ""))}
     <strong>${esc(p.name)}</strong>
     <div class="mini">${years}${p.status === "unclaimed" ? " · Unclaimed" : ""}</div>
-    <div class="mini rel">${deriveRelationship(me().id, p.id).label}</div>
+    <div class="mini rel">${p.id === me().id ? "You" : deriveRelationship(me().id, p.id).label}</div>
   </div>`;
 }
 
@@ -2540,6 +2572,15 @@ function refreshTreeInPlace(anchorKey, r0) {
   }
   main.style.minHeight = "";
 }
+/* Open this relative's own tree / family branch (what the tree icon did before it became shrink / expand). */
+function openFamilyOf(id) {
+  const p = personById(id); if (!p) return;
+  closeEditProfile();
+  const ownTree = !treeViewing?.friend && !!supabase && !!currentUser && !!p.claimed_by && (treeViewing ? true : p.claimed_by !== currentUser.id);
+  if (ownTree) openPersonTree(id);
+  else if (!treeViewing && (hidesParents(id) || branchView)) openBranch(id);
+  else centerTree(id);
+}
 function toggleTreeExpand(id) {
   const key = nodeElId(id), el = document.getElementById(key), r0 = el ? el.getBoundingClientRect() : null;
   if (treeExpanded.has(id)) treeExpanded.delete(id); else treeExpanded.add(id);
@@ -2563,7 +2604,7 @@ function treeSearchInput(val) {
   const list = treeSearchMatches(val);
   const meId = (myself() || me() || {}).id;
   box.innerHTML = list.length ? list.map(p => {
-    let rel = ""; try { if (meId) rel = deriveRelationship(meId, p.id).label; } catch (e) {}
+    let rel = ""; try { if (meId) rel = p.id === meId ? "You" : deriveRelationship(meId, p.id).label; } catch (e) {}
     const yr = p.dob ? String(p.dob).slice(0, 4) : "";
     return `<button type="button" class="sr-item" onmousedown="event.preventDefault();treeSearchPick('${esc(p.id)}')">${avatarHTML(p, "sr-av")}<span class="sr-txt"><b>${esc(p.name)}</b><span class="muted">${esc([rel && rel !== "Not connected" ? rel : "", yr, p.personCode || p.id].filter(Boolean).join(" · "))}${p.status === "unclaimed" ? " · Unclaimed" : ""}${kinLine(p) ? `<br>${esc(kinLine(p))}` : ""}</span></span></button>`;
   }).join("") : `<div class="sr-empty muted">Koi match nahi mila</div>`;
@@ -2623,7 +2664,7 @@ function treeFit() { // whole tree visible on screen
   treeScale = Math.max(TREE_MIN_SCALE, Math.min(1, (canvas.clientWidth - 48) / Math.max(stage.offsetWidth, 1)));
   syncTreeSize(); canvas.scrollLeft = 0;
 }
-function treeReset() { treeScale = 1; syncTreeSize(); centerTreeOnMe(); }
+function treeReset() { treeScale = 1; if (treeFolded.size) { treeFolded = new Set(); render(); requestAnimationFrame(() => { drawTreeConnectors(); centerTreeOnMe(); }); return; } syncTreeSize(); centerTreeOnMe(); }
 function centerTreeOnMe() {
   const canvas = document.getElementById("treeCanvas"), sizer = document.getElementById("treeSizer"), stage = document.getElementById("treeStage");
   if (!canvas || !sizer || !stage) return;
@@ -3865,7 +3906,10 @@ function linksCardHTML(p) {
     if (r.from !== p.id && r.to !== p.id) return;
     const k = edgeKey(r.from, r.to, r.type); if (seen.has(k)) return; seen.add(k);
     const o = personById(r.from === p.id ? r.to : r.from); if (!o) return;
-    const kind = r.type === "spouse" ? "Husband / Wife" : r.type === "parent" ? (r.from === p.id ? "Child (beta/beti)" : "Parent (maa/baap)") : r.type;
+    const g = o.gender || (r.type === "spouse" ? (p.gender === "Male" ? "Female" : p.gender === "Female" ? "Male" : "") : "");   // one word, by gender; both only when gender is not filled
+    const pick = (male, female, both) => g === "Male" ? male : g === "Female" ? female : both;
+    const kind = r.type === "spouse" ? pick("Husband (pati)", "Wife (patni)", "Husband / Wife")
+      : r.type === "parent" ? (r.from === p.id ? pick("Son (beta)", "Daughter (beti)", "Child (beta/beti)") : pick("Father (pita)", "Mother (maa)", "Parent (maa/baap)")) : r.type;
     rows.push(`<div class="row"><span><b>${esc(o.name)}</b><br><span class="muted" style="font-size:12.5px">${esc(kind)}</span></span>
       <button type="button" class="danger" style="padding:6px 12px;font-size:12.5px" onclick="removeLink('${esc(r.id)}')">✂️ Remove link</button></div>`);
   });
@@ -4500,6 +4544,7 @@ function openProfilePopup(id) {
       ${me() && p.id === me().id ? "" : `<button type="button" class="secondary rel-btn" onclick="openRelationChart('${esc(p.id)}')" title="Aapse kya rishta hai, chart me dekhein">${REL_ICON_SVG} Relation</button>`}
       ${canAddRelativeTo(p.id) ? `<button type="button" class="primary" onclick="openAddRelativeWizard('${esc(p.id)}')">➕ Add Relative</button>` : ""}
       <button type="button" class="ghost" onclick="openFullProfile('${esc(p.id)}')">Open full profile</button>
+      ${treeFoldable.has(p.id) ? `<button type="button" class="secondary" onclick="openFamilyOf('${esc(p.id)}')">🌳 Tree kholein</button>` : ""}
       ${canEditPerson(p) ? `<button type="button" class="primary" onclick="openEditProfile('${esc(p.id)}', true)">✏️ Edit</button>` : ""}
     </div>`);
 }
@@ -6379,7 +6424,7 @@ Object.assign(window, {
   invite, likePost, logout, openAddRelative, openProfile, openTicket,
   phoneLogin, openPhoneLogin, closePhoneLogin, plSend, plResend, plBack, plVerify, newCaptcha, openLinkPhone, lpSend, lpVerify, useExistingLogin, forceNewPhoneProfile, pickAddRelativePhoto, publishPost, requestMerge, resolveTicket,
   reviewItem, saveAddRelative, sendReply, shareId, toast, treeFocusMe,
-  treeReset, treeZoom, treeFit, toggleTreeExpand, treeSearch, treeSearchInput, treeSearchKey, treeSearchPick, setTreeRole, openExternalUrl, openProfileInviteWhatsApp, closeDeleteMyProfile, confirmDeleteMyProfile,
+  treeReset, treeZoom, treeFit, toggleTreeExpand, treeSearch, treeSearchInput, treeSearchKey, treeSearchPick, setTreeRole, toggleFold, openFamilyOf, openExternalUrl, openProfileInviteWhatsApp, closeDeleteMyProfile, confirmDeleteMyProfile,
   openTransferProfile, closeTransferModal, copyTransferCode, cancelTransferProfile, redeemTransferCode,
   openAddRelativeWizard, addRelativeWizardNext, addRelativeWizardGo, arPickRel, setAddRelativeMode, refreshExistingOptions, openMyProfile, saveProfileEdits, openEditProfile, closeEditProfile, openProfilePopup, openFullProfile, cancelEditProfile, deletePerson, removeLink, openDeleteMyProfile, searchRelativeByUid, linkByUniqueId, approveIncoming, rejectIncoming,
   loadMemories, addMemory, deleteMemory,
@@ -6767,6 +6812,16 @@ async function loadJoinedState(user) {
   j.knownRels = new Set(state.relationships.map(r => r.id));
   state.account.role = "member";
   state.posts = []; state.events = []; state.mergeRequests = []; state.connections = [];
+  if (j.status === "approved") { // approved member/admin of this tree: show its Family Wall and Events too (skipped if the database does not allow it)
+    try {
+      const [pr, er] = await Promise.all([
+        supabase.from("posts").select("*").eq("tree_id", j.treeId).order("created_at", { ascending: false }).limit(100),
+        supabase.from("events").select("*").eq("tree_id", j.treeId).order("event_date").limit(100)
+      ]);
+      if (pr.error) logErr("joined posts", pr.error); else state.posts = (pr.data || []).map(p => ({ id: p.id, author: p.author_profile_id === user.id ? state.account.name : "Family Member", text: p.body || "", likes: 0, comments: 0, author_profile_id: p.author_profile_id }));
+      if (er.error) logErr("joined events", er.error); else state.events = (er.data || []).map(e => ({ id: e.id, emoji: "🎉", title: e.title, sub: e.event_date + " · " + e.event_type, date: e.event_date, type: e.event_type }));
+    } catch (e) { logErr("joined wall/events", e); }
+  }
   try { await loadSupportTickets(user); } catch (e) { state.tickets = []; }
   state.incomingClaims = []; state.incoming = []; state.incomingJoins = []; state.adminNotes = [];
   activeTicketId = null;
