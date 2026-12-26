@@ -406,9 +406,34 @@ function hidesParents(id) {
 }
 let branchView = null; // { id, prevCenter } while a married woman's own family branch is open
 
+/* A married woman's tree opens with BOTH families: husband and wife in the middle, his family (maa-baap, bhai-behen) on the
+   left, her family on the right. Returns { w, h } when `id` is a married woman, else null. */
+function coupleOf(id) {
+  const p = personById(id);
+  if (!p || p.gender !== "Female") return null;
+  const h = spousesOf(id).find(x => personById(x));
+  return h ? { w: id, h } : null;
+}
+function coupleFocus() { return coupleOf((branchView && branchView.id) || treeCenterId || (me() && me().id)); }
+/* id + every ancestor of id */
+function lineOf(id) {
+  const out = new Set([id]);
+  out.forEach(x => parentsOf(x).forEach(p => out.add(p)));   // a Set also visits what is added while looping
+  return out;
+}
+/* Everybody who belongs to id's OWN family (ancestors, brothers/sisters and their children...), not id and not id's own children. */
+function familyOf(id) {
+  const out = lineOf(id);
+  out.delete(id);
+  [...out].forEach(a => spousesOf(a).forEach(s => out.add(s)));
+  out.forEach(x => childrenOf(x).forEach(c => { if (c !== id) { out.add(c); spousesOf(c).forEach(s => { if (s !== id) out.add(s); }); } }));
+  return out;
+}
+
 function computeBranchGenerations(xId) {
   // Branch view of X: X + husband/wife; X's parents (and the other parent); X's brothers & sisters with their spouses and ALL their
-  // descendants; and X's OWN children, their spouses, grandchildren... (X's in-laws' parents/siblings stay out).
+  // descendants; and X's OWN children, their spouses, grandchildren... For a married woman the husband's parents and
+  // brothers & sisters (with their families) are shown too.
   const gen = { [xId]: 0 };
   const place = (id, g) => { if (id && !(id in gen)) { gen[id] = g; return true; } return false; };
   const addSpouses = (id, g) => spousesOf(id).forEach(sp => place(sp, g));
@@ -419,6 +444,14 @@ function computeBranchGenerations(xId) {
   parents.forEach(pa => addSpouses(pa, -1));
   parents.forEach(pa => down(pa, -1));
   down(xId, 0);
+  const couple = coupleOf(xId);
+  if (couple) {
+    const his = parentsOf(couple.h);
+    his.forEach(pa => place(pa, -1));
+    his.forEach(pa => addSpouses(pa, -1));
+    his.forEach(pa => down(pa, -1));
+    down(couple.h, 0);
+  }
   return gen;
 }
 function openBranch(id) {
@@ -484,7 +517,11 @@ function computeDefaultGenerations(rootId) {
 
 function computeGenerations(rootId) {
   if (branchView) return computeBranchGenerations(branchView.id);
-  if (!treeViewing || treeViewing.defaultRules) return computeDefaultGenerations(rootId);
+  if (!treeViewing || treeViewing.defaultRules) {
+    const gen = computeDefaultGenerations(rootId), couple = coupleOf(rootId);
+    if (couple) Object.entries(computeDefaultGenerations(couple.h)).forEach(([id, g]) => { if (!(id in gen)) gen[id] = g; });   // husband's family too
+    return gen;
+  }
   const gen = { [rootId]: 0 };
   const queue = [rootId];
   while (queue.length) {
@@ -2331,7 +2368,7 @@ function treeBranch() {
   }).join("");
   const banner = treeViewing ? `<div class="tree-view-banner"><img src="/assets/tree-icon.png" alt=""><span>Aap <b>${esc(treeViewing.ownerName)}</b> ki tree dekh rahe hain (sirf dekhne ke liye). Aapki apni tree chhupi hui hai.</span>${treeViewing.trail && treeViewing.trail.length ? `<button type="button" class="ghost" onclick="treeViewBack()">← Pichli tree</button>` : ""}<button type="button" class="primary" onclick="exitTreeView()">← Meri tree par wapas</button></div>` : "";
   const bp = branchView && personById(branchView.id);
-  const banner2 = bp ? `<div class="tree-view-banner"><span><b>${esc(bp.name)}</b> ki family tree (unke parents, bhai-behen, unke bachhe aur sab ke bachhe)</span><button type="button" class="primary" onclick="exitBranch()">← Meri tree par wapas</button></div>` : "";
+  const banner2 = bp ? `<div class="tree-view-banner"><span><b>${esc(bp.name)}</b> ki family tree (maika aur sasural: dono taraf ke parents, bhai-behen aur unke bachhe)</span><button type="button" class="primary" onclick="exitBranch()">← Meri tree par wapas</button></div>` : "";
   return `${treeViewing?.friend ? banner : ""}<div class="tree-canvas" id="treeCanvas">
     <div class="tree-sizer" id="treeSizer"><div class="tree-stage${royalOn() ? " royal" : ""}" id="treeStage">
       <svg id="treeLines" style="position:absolute;top:0;left:0;pointer-events:none;overflow:visible"></svg>
@@ -2590,9 +2627,12 @@ function treeReset() { treeScale = 1; syncTreeSize(); centerTreeOnMe(); }
 function centerTreeOnMe() {
   const canvas = document.getElementById("treeCanvas"), sizer = document.getElementById("treeSizer"), stage = document.getElementById("treeStage");
   if (!canvas || !sizer || !stage) return;
-  const node = stage.querySelector(".branch-node.me"); if (!node) return;
-  let x = 0, n = node; while (n && n !== stage) { x += n.offsetLeft; n = n.offsetParent; }
-  canvas.scrollLeft = Math.max(0, sizer.offsetLeft + (x + node.offsetWidth / 2) * treeScale - canvas.clientWidth / 2);
+  const couple = coupleFocus();
+  const node = (couple && document.getElementById(nodeElId(couple.w))) || stage.querySelector(".branch-node.me"); if (!node) return;
+  const midOf = el => { let x = 0, n = el; while (n && n !== stage) { x += n.offsetLeft; n = n.offsetParent; } return x + el.offsetWidth / 2; };
+  const hus = couple && document.getElementById(nodeElId(couple.h));
+  const mid = hus ? (midOf(node) + midOf(hus)) / 2 : midOf(node);
+  canvas.scrollLeft = Math.max(0, sizer.offsetLeft + mid * treeScale - canvas.clientWidth / 2);
   /* Vertical too: the tree is tall, and at 100% on a phone the top-left of the canvas is empty (the oldest
      ancestors sit at the far right), so without this the user lands on a blank area and must zoom out to see it. */
   const r = node.getBoundingClientRect();
@@ -2756,6 +2796,7 @@ function computeTreeRowLayout(rows, opts) {
   const unitsByRow = rows.map(cards => {
     const us = [];
     cards.forEach((c, i) => { const u = us[us.length - 1]; if (u && partner(cards[i - 1], c)) u.cards.push(c); else us.push({ cards: [c], kids: [], parent: null }); });
+    if (opts && opts.sortUnits) opts.sortUnits(us);
     us.forEach(u => { u.w = u.cards.reduce((t, c) => t + c.w, 0) + GAP * (u.cards.length - 1); u.pids = u.cards.map(c => c.pid).filter(Boolean); });
     return us;
   });
@@ -2794,6 +2835,60 @@ function computeTreeRowLayout(rows, opts) {
   const maxX = Math.max(...all.map(c => left.get(c.key) + c.w));
   return { positions: all.map(c => ({ key: c.key, x: left.get(c.key) - minX })), width: maxX - minX };
 }
+/* Married woman's tree: his family is laid out on the left, hers on the right, so the two never get mixed.
+   His brothers & sisters end up left of the husband, hers right of the wife, each set of parents above its own side. */
+function computeCoupleRowLayout(rows, couple) {
+  const GAP = 30, UNIT_GAP = 38;
+  const all = rows.flat();
+  const wifeCard = all.find(c => c.pid === couple.w), husCard = all.find(c => c.pid === couple.h);
+  const coupleRow = rows.findIndex(r => r.includes(wifeCard));
+  if (!wifeCard || !husCard || !rows[coupleRow].includes(husCard)) return computeTreeRowLayout(rows);
+  const hers = familyOf(couple.w), his = familyOf(couple.h);
+  const isRight = c => {
+    if (c.pid) return hers.has(c.pid) && !his.has(c.pid) && c.pid !== couple.h;
+    if (c.target === couple.w) return ["father", "mother", "brother", "sister"].includes(c.ph);   // "+ Add" boxes
+    return hers.has(c.target) && !his.has(c.target);
+  };
+  const ghost = { ...wifeCard, key: "__wife" };   // lets her parents centre over her + her brothers & sisters
+  const leftRows = rows.map(r => r.filter(c => !isRight(c)));
+  const rightRows = rows.map((r, i) => i === coupleRow ? [ghost, ...r.filter(isRight)] : r.filter(isRight));
+  // in every row the direct line (husband, his father...) sits at the inner edge: rightmost on the left side, leftmost on the right
+  const order = (line, dir) => units => {
+    units.forEach(u => {
+      const w = u.cards.findIndex(c => c.pid === couple.w), h = u.cards.findIndex(c => c.pid === couple.h);
+      if (w >= 0 && h >= 0 && w < h) { const [wc] = u.cards.splice(w, 1); u.cards.splice(h, 0, wc); }   // husband left, wife right
+    });
+    const rank = u => u.cards.some(c => c.pid && line.has(c.pid)) ? dir : 0;
+    units.sort((a, b) => rank(a) - rank(b));
+  };
+  const solve = (rr, line, dir) => {
+    if (!rr.some(r => r.length)) return new Map();
+    return new Map(computeTreeRowLayout(rr, { sortUnits: order(line, dir) }).positions.map(p => [p.key, p.x]));
+  };
+  const L = solve(leftRows, lineOf(couple.h), 1), R = solve(rightRows, lineOf(couple.w), -1);
+  const centre = (L.get(husCard.key) + L.get(wifeCard.key) + wifeCard.w) / 2;
+  const upper = i => i < coupleRow;
+  // his parents and elders stay on the left of the couple's centre line
+  let over = 0;
+  leftRows.forEach((r, i) => { if (upper(i)) r.forEach(c => { over = Math.max(over, L.get(c.key) + c.w - (centre - UNIT_GAP / 2)); }); });
+  leftRows.forEach((r, i) => { if (upper(i)) r.forEach(c => L.set(c.key, L.get(c.key) - over)); });
+  // her side: brothers & sisters start right after her; parents and elders stay on the right of the centre line
+  const base = L.get(wifeCard.key) - R.get(ghost.key);
+  let low = base, high = base;
+  rows.forEach((_, i) => {
+    const mine = rightRows[i].filter(c => c !== ghost);
+    if (!mine.length) return;
+    const min = Math.min(...mine.map(c => R.get(c.key)));
+    const edge = leftRows[i].length ? Math.max(...leftRows[i].map(c => L.get(c.key) + c.w)) + UNIT_GAP : -Infinity;
+    if (upper(i)) high = Math.max(high, edge - min, centre + UNIT_GAP / 2 - min);
+    else low = Math.max(low, edge - min);
+  });
+  const x = new Map(L);
+  rightRows.forEach((r, i) => r.forEach(c => { if (c !== ghost) x.set(c.key, R.get(c.key) + (upper(i) ? high : low)); }));
+  const minX = Math.min(...all.map(c => x.get(c.key)));
+  const maxX = Math.max(...all.map(c => x.get(c.key) + c.w));
+  return { positions: all.map(c => ({ key: c.key, x: x.get(c.key) - minX })), width: maxX - minX };
+}
 function layoutTreeRows(stage) {
   const rowEls = [...stage.querySelectorAll(":scope > .gen")];
   if (!rowEls.length) return;
@@ -2806,7 +2901,8 @@ function layoutTreeRows(stage) {
     });
   });
   const rows = rowEls.map(row => [...row.children].map(el => ({ el, key: el.id, pid: elToPid.get(el.id) || null, ph: el.dataset.ph || null, target: el.dataset.target || null, w: el.offsetWidth, h: el.offsetHeight })));
-  const res = computeTreeRowLayout(rows);
+  const couple = coupleFocus();
+  const res = couple ? computeCoupleRowLayout(rows, couple) : computeTreeRowLayout(rows);
   const posOf = new Map(res.positions.map(p => [p.key, p.x]));
   rowEls.forEach((row, i) => {
     const cs = getComputedStyle(row), pad = parseFloat(cs.paddingBottom) || 0;
