@@ -2851,6 +2851,29 @@ function computeTreeRowLayout(rows, opts) {
       if (hit) { k.parent = u; u.kids.push(k); }
     }));
   });
+  // 2b) Marriage between two branches of this same tree (both partners' parents are on screen): bring the two families
+  //     next to each other. The partner already linked above stays on the left, the other partner's parents on the right.
+  const chainOf = u => { const out = []; for (; u && !out.includes(u); u = u.parent) out.push(u); return out; };
+  const moveTo = (list, u, at) => { list.splice(list.indexOf(u), 1); list.splice(at(), 0, u); };
+  const crosses = [];
+  unitsByRow.forEach((us, r) => (unitsByRow[r + 1] || []).forEach(k => {
+    if (!k.parent) return;
+    const other = us.find(u => u !== k.parent && k.cards.some(c => parentsFor(c).some(p => u.pids.includes(p))));
+    if (!other) return;
+    const card = k.cards.find(c => parentsFor(c).some(p => other.pids.includes(p)));
+    const a = chainOf(k.parent), b = chainOf(other);
+    const i = a.findIndex(u => b.includes(u));
+    if (i < 1) return;                       // the two sides have no common ancestor on screen
+    const top = a[i], j = b.indexOf(top);
+    if (j < 1) return;
+    k.cards.splice(k.cards.indexOf(card), 1); k.cards.push(card);
+    moveTo(k.parent.kids, k, () => k.parent.kids.length);                        // last among her brothers & sisters
+    for (let n = 0; n < i - 1; n++) moveTo(a[n + 1].kids, a[n], () => a[n + 1].kids.length);
+    for (let n = 0; n < j - 1; n++) moveTo(b[n + 1].kids, b[n], () => 0);
+    moveTo(top.kids, b[j - 1], () => top.kids.indexOf(a[i - 1]) + 1);             // the two branches side by side
+    if (opts && opts.sortUnits) [...a.slice(1, i + 1), ...b.slice(1, j)].forEach(u => opts.sortUnits(u.kids));
+    crosses.push({ card, chain: b.slice(0, j) });
+  }));
   // 3) slot width = widest of (the unit itself, all its children side by side)
   const slot = u => {
     if (u.slot !== undefined) return u.slot;
@@ -2871,6 +2894,27 @@ function computeTreeRowLayout(rows, opts) {
     rows.forEach((cards, rr) => cards.forEach(c => { if (left.has(c.key)) edge = Math.max(edge, left.get(c.key) + c.w + UNIT_GAP); }));
     place(u, edge);
   }));
+  // 5) slide the other partner's parent (and the single-child line above) so it sits right over that partner
+  crosses.forEach(({ card, chain }) => {
+    const movers = [];
+    for (const u of chain) { if (u.kids.length > (movers.length ? 1 : 0)) break; movers.push(u); }
+    if (!movers.length) return;
+    const first = movers[0].cards, last = first[first.length - 1];
+    let dx = left.get(card.key) + card.w / 2 - (left.get(first[0].key) + left.get(last.key) + last.w) / 2;
+    let lo = -Infinity, hi = Infinity;       // never overlap a neighbour in the same row
+    movers.forEach(u => {
+      const row = rows.find(r => r.includes(u.cards[0]));
+      const from = left.get(u.cards[0].key), to = from + u.w;
+      row.filter(c => !u.cards.includes(c)).forEach(c => {
+        const x = left.get(c.key);
+        if (x < from) lo = Math.max(lo, x + c.w + UNIT_GAP - from);
+        else hi = Math.min(hi, x - UNIT_GAP - to);
+      });
+    });
+    if (lo > hi) return;
+    dx = Math.min(hi, Math.max(lo, dx));
+    movers.forEach(u => u.cards.forEach(c => left.set(c.key, left.get(c.key) + dx)));
+  });
   const all = rows.flat();
   const minX = Math.min(...all.map(c => left.get(c.key)));
   const maxX = Math.max(...all.map(c => left.get(c.key) + c.w));
