@@ -1876,6 +1876,26 @@ async function dqOpenExternal(url) {
   if (B && B.open) { await B.open({ url }); return; }
   window.open(url, "_blank");
 }
+/* Links that must leave the app (WhatsApp, Google Maps, games...). In the Android WebView a plain <a target="_blank"> does nothing,
+   so: WhatsApp links go straight to the WhatsApp app (whatsapp://send), everything else opens in the in-app browser. */
+async function openExternalUrl(url) {
+  const P = window.Capacitor && window.Capacitor.Plugins;
+  try {
+    const u = new URL(url);
+    if ((u.hostname === "wa.me" || u.hostname.endsWith("whatsapp.com")) && isNativeApp() && P && P.App && P.App.openUrl) {
+      const to = u.pathname.replace(/\D/g, "");
+      const r = await P.App.openUrl({ url: "whatsapp://send?" + (to ? "phone=" + to + "&" : "") + "text=" + encodeURIComponent(u.searchParams.get("text") || "") });
+      if (!r || r.completed !== false) return;   // WhatsApp opened
+    }
+  } catch (e) {}
+  await dqOpenExternal(url);
+}
+document.addEventListener("click", e => {
+  const a = e.target && e.target.closest ? e.target.closest('a[target="_blank"][href]') : null;
+  if (!a || !isNativeApp() || !/^https?:/i.test(a.href)) return;
+  e.preventDefault();
+  openExternalUrl(a.href).catch(() => { window.location.href = a.href; });
+});
 function dqDownloadLocal() { const a = document.createElement("a"); a.href = dqUrl; a.download = "familytree-quote.png"; document.body.appendChild(a); a.click(); a.remove(); }
 async function dqDownload() {
   if (!dqUrl) return;
@@ -1895,7 +1915,7 @@ async function dqShare() {
       text = dqPick().quote + "\n\n" + u;
       if (navigator.share) { await navigator.share({ title: "FamilyTree", text }); return; }
     } catch (e) { if (e && e.name === "AbortError") return; if (!text) { toast("Share nahi ho paya: " + (e.message || e)); return; } }
-    try { await dqOpenExternal("https://wa.me/?text=" + encodeURIComponent(text)); } catch (e) { toast("Share nahi ho paya"); }   // no share sheet in this WebView: WhatsApp link
+    try { await openExternalUrl("https://wa.me/?text=" + encodeURIComponent(text)); } catch (e) { toast("Share nahi ho paya"); }   // no share sheet in this WebView: WhatsApp link
     return;
   }
   try {
@@ -3495,7 +3515,7 @@ async function saveAddRelative() {
 let peopleQuery = "";
 let peopleOnlyUnlinked = false;
 let peopleOnlyClaimed = false;
-let peopleOnlyAdmins = true;     // opens on the Admins tab (switches to ALL by itself if the tree has no admins)
+let peopleOnlyAdmins = false;    // Members opens on ALL so nobody looks "missing"; the Admins chip is one tap away
 let peopleViewInit = false;
 let peopleDupCount = 0;
 let peopleSort = "name-asc";
@@ -3552,7 +3572,7 @@ function peopleListHTML() {
     <div class="person-main" style="display:flex;gap:12px;align-items:center">${avatarHTML(p)}<div class="person-txt"><strong>${esc(p.name)}</strong>${!p.external && isAdminRow(p) ? ` <span class="badge ${treeRoleBadgeClass(shownRole(p))}" title="Is tree mein add/edit kar sakta hai">👑 ${treeRoleLabel(shownRole(p))}</span>` : ""}${isUnlinked(p) ? ' <span class="badge" style="background:var(--terracotta-tint);color:var(--terracotta)" title="Kisi se link nahi hai">⚠️ Not linked</span>' : ""}<div class="muted" style="font-size:12.5px">${esc(label)} · ${esc(p.personCode || p.id)}</div>${kin ? `<div class="person-kin">${esc(kin)}</div>` : ""}</div></div>
     <div class="person-created muted" title="${esc(p.created_at ? fmtDateTime(p.created_at) : "Date available nahi")}">${p.created_at ? esc(fmtDate(p.created_at)) : "—"}</div>
     <div class="person-status">${p.status === "unclaimed" ? '<span class="badge">Unclaimed</span>' : '<span class="badge sage">Claimed</span>'}</div>
-    <div class="person-side" style="display:flex;gap:8px;align-items:center;justify-content:flex-end">${adminToggleBtn(p)}${canInviteProfile(p) ? `<button type="button" class="secondary" style="padding:6px 12px;font-size:12.5px" title="Invite link bhejo" aria-label="Invite link bhejo" onclick="event.stopPropagation();openProfileInvite('${esc(p.id)}')">🔗<span class="person-del-txt"> Invite</span></button>` : ""}${canDeletePerson(p) ? `<button type="button" class="danger" style="padding:6px 12px;font-size:12.5px" title="Delete this profile" aria-label="Delete this profile" onclick="event.stopPropagation();deletePerson('${esc(p.id)}')">🗑<span class="person-del-txt"> Delete</span></button>` : ""}</div>
+    <div class="person-side" style="display:flex;gap:8px;align-items:center;justify-content:flex-end">${adminToggleBtn(p)}${canInviteProfile(p) ? `<button type="button" class="secondary" style="padding:6px 12px;font-size:12.5px" title="Invite link bhejo" aria-label="Invite link bhejo" onclick="event.stopPropagation();openProfileInvite('${esc(p.id)}')">🔗<span class="person-act-txt"> Invite</span></button>` : ""}${canDeletePerson(p) ? `<button type="button" class="danger" style="padding:6px 12px;font-size:12.5px" title="Delete this profile" aria-label="Delete this profile" onclick="event.stopPropagation();deletePerson('${esc(p.id)}')">🗑<span class="person-del-txt"> Delete</span></button>` : ""}</div>
   </div>`).join("")}</div>`;
 }
 /* Make / Remove admin straight from the member row (only owner/admins; only claimed profiles can become admin). */
@@ -3561,9 +3581,9 @@ function adminToggleBtn(p) {
   const role = personTreeRole(p);
   if (role === "owner") return "";
   const st = 'style="padding:6px 12px;font-size:12.5px"';
-  if (role === "admin") return `<button type="button" class="ghost" ${st} title="Admin hatao" aria-label="Remove admin" onclick="event.stopPropagation();setTreeRole('${esc(p.id)}','member')">👑<span class="person-del-txt"> Remove admin</span></button>`;
+  if (role === "admin") return `<button type="button" class="ghost" ${st} title="Admin hatao" aria-label="Remove admin" onclick="event.stopPropagation();setTreeRole('${esc(p.id)}','member')">👑<span class="person-act-txt"> Remove admin</span></button>`;
   return (p.claimed_by || p.status === "claimed")
-    ? `<button type="button" class="secondary" ${st} title="Admin banao" aria-label="Make admin" onclick="event.stopPropagation();setTreeRole('${esc(p.id)}','admin')">👑<span class="person-del-txt"> Make admin</span></button>` : "";
+    ? `<button type="button" class="secondary" ${st} title="Admin banao" aria-label="Make admin" onclick="event.stopPropagation();setTreeRole('${esc(p.id)}','admin')">👑<span class="person-act-txt"> Make admin</span></button>` : "";
 }
 function refreshPeopleList() {
   const el = document.getElementById("peopleList"); if (el) el.innerHTML = peopleListHTML();
@@ -3577,7 +3597,7 @@ function setPeopleSort(v) { peopleSort = PEOPLE_SORTS[v] ? v : "name-asc"; const
 /* Column heading click: first click = ascending, click again = descending */
 function sortPeopleBy(asc, desc) { setPeopleSort(peopleSort === asc ? desc : asc); }
 function people() {
-  if (!peopleViewInit) { peopleViewInit = true; peopleOnlyAdmins = state.people.some(p => !p.external && (personTreeRole(p) === "admin" || (isTreeOwner() && personTreeRole(p) === "owner"))); }
+  if (!peopleViewInit) { peopleViewInit = true; peopleOnlyAdmins = false; }
   try { peopleDupCount = findDuplicateGroups().length; } catch (e) { peopleDupCount = 0; }
   return `<div class="page-head" style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;justify-content:space-between"><div><h2>👨‍👩‍👧 Members</h2><p class="muted">Tree ke sab members — admins, claimed aur unclaimed profiles — ek hi jagah.</p></div>${canEditTree() ? `<button type="button" class="primary" onclick="go('add')">➕ Add Person</button>` : ""}</div>
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
@@ -3798,20 +3818,54 @@ async function removeLink(relId) {
    Done by the delete_my_profile() database function (see supabase-delete-account.sql). */
 async function openDeleteMyProfile() {
   if (!supabase || !currentUser) { toast("Please sign in"); return; }
-  const { data, error } = await supabase.rpc("my_profile_delete_preview");
-  if (error) { toast(/function|schema cache/i.test(error.message) ? "Run supabase-delete-account.sql in Supabase first" : error.message); return; }
-  const info = data || {};
+  let info = {};
+  try {
+    const { data, error } = await supabase.rpc("my_profile_delete_preview");
+    if (error) throw error;
+    info = data || {};
+  } catch (e) { showDeleteMyProfileBox("", deleteProfileErrorText(e), true); return; }
   const own = Math.max(0, (info.own_members || 0) - 1);
   const msg = info.in_other_trees
     ? `Aap doosron ke family tree mein bhi hain, isliye wahan aapka profile UNCLAIMED ban jayega (naam rahega; mobile, email aur photo hat jayenge).\n\nAapka account delete ho jayega${own ? `, aur aapka apna tree (${own} member) bhi hat jayega` : ""}. Yeh wapas nahi ho sakta.`
     : `Aap kisi aur ke family tree mein nahi hain, isliye aapka account aur saara data${own ? ` (aapka apna tree aur uske ${own} member bhi)` : ""} hamesha ke liye delete ho jayega. Yeh wapas nahi ho sakta.`;
-  const typed = prompt(msg + "\n\nConfirm karne ke liye DELETE type karo:");
-  if (typed === null) return;
-  if (typed.trim().toUpperCase() !== "DELETE") { toast("Delete cancel kiya"); return; }
-  const r = await supabase.rpc("delete_my_profile");
-  if (r.error) { toast("Delete failed: " + r.error.message); return; }
-  await logout();
-  toast(r.data === "unclaimed" ? "Account delete ho gaya. Doosron ke tree mein aapka profile unclaimed ban gaya hai." : "Aapka account delete ho gaya.");
+  showDeleteMyProfileBox(msg, "", false);
+}
+function deleteProfileErrorText(e) {
+  const m = (e && e.message) || String(e || "");
+  return /function|schema cache|does not exist/i.test(m)
+    ? "Database mein delete function nahi mila (supabase-delete-account.sql Supabase mein run nahi hui). Technical detail: " + m
+    : m;
+}
+function showDeleteMyProfileBox(msg, err, setupOnly) {
+  closeDeleteMyProfile();
+  const el = document.createElement("div");
+  el.id = "delMeModal"; el.className = "modal-overlay";
+  el.innerHTML = `<div class="modal-card" role="dialog" aria-label="Delete my profile"><div class="modal-head"><h3>🗑 Delete my profile</h3><button type="button" class="ghost" aria-label="Close" onclick="closeDeleteMyProfile()">✕</button></div>
+    <div class="modal-body">
+      ${msg ? `<p style="margin:0 0 10px;white-space:pre-line">${esc(msg)}</p>` : ""}
+      ${setupOnly ? "" : `<div class="field"><label>Confirm karne ke liye <b>DELETE</b> type karo</label><input id="delMeInput" autocomplete="off" autocapitalize="characters" placeholder="DELETE" onkeydown="if(event.key==='Enter')confirmDeleteMyProfile()"></div>`}
+      <p id="delMeErr" style="color:var(--terracotta,#b3432f);font-size:13.5px;margin:10px 0 0;white-space:pre-line">${esc(err || "")}</p>
+    </div>
+    <div class="modal-foot"><button type="button" class="ghost" onclick="closeDeleteMyProfile()">${setupOnly ? "Close" : "Cancel"}</button>${setupOnly ? "" : `<button type="button" class="danger" id="delMeBtn" onclick="confirmDeleteMyProfile()">Delete forever</button>`}</div></div>`;
+  document.body.appendChild(el);
+  setTimeout(() => document.getElementById("delMeInput")?.focus(), 50);
+}
+function closeDeleteMyProfile() { document.getElementById("delMeModal")?.remove(); }
+async function confirmDeleteMyProfile() {
+  const err = document.getElementById("delMeErr"), btn = document.getElementById("delMeBtn");
+  const typed = (document.getElementById("delMeInput")?.value || "").trim().toUpperCase();
+  if (typed !== "DELETE") { if (err) err.textContent = "DELETE type karo (capital ya small, dono chalega)."; return; }
+  if (btn) { btn.disabled = true; btn.textContent = "Deleting…"; }
+  try {
+    const r = await supabase.rpc("delete_my_profile");
+    if (r.error) throw r.error;
+    closeDeleteMyProfile();
+    await logout();
+    toast(r.data === "unclaimed" ? "Account delete ho gaya. Doosron ke tree mein aapka profile unclaimed ban gaya hai." : "Aapka account delete ho gaya.");
+  } catch (e) {
+    if (err) err.textContent = "Delete nahi ho paya: " + deleteProfileErrorText(e);
+    if (btn) { btn.disabled = false; btn.textContent = "Delete forever"; }
+  }
 }
 function fmtDate(d) { if (!d) return ""; const x = new Date(d); return Number.isNaN(x.getTime()) ? String(d) : x.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }); }
 /* Read-only details card on the profile page, with an Edit button that opens the popup form. */
@@ -6229,7 +6283,7 @@ Object.assign(window, {
   invite, likePost, logout, openAddRelative, openProfile, openTicket,
   phoneLogin, openPhoneLogin, closePhoneLogin, plSend, plResend, plBack, plVerify, newCaptcha, openLinkPhone, lpSend, lpVerify, useExistingLogin, forceNewPhoneProfile, pickAddRelativePhoto, publishPost, requestMerge, resolveTicket,
   reviewItem, saveAddRelative, sendReply, shareId, toast, treeFocusMe,
-  treeReset, treeZoom, treeFit, toggleTreeExpand, treeSearch, treeSearchInput, treeSearchKey, treeSearchPick, setTreeRole,
+  treeReset, treeZoom, treeFit, toggleTreeExpand, treeSearch, treeSearchInput, treeSearchKey, treeSearchPick, setTreeRole, openExternalUrl, openProfileInviteWhatsApp, closeDeleteMyProfile, confirmDeleteMyProfile,
   openTransferProfile, closeTransferModal, copyTransferCode, cancelTransferProfile, redeemTransferCode,
   openAddRelativeWizard, addRelativeWizardNext, addRelativeWizardGo, arPickRel, setAddRelativeMode, refreshExistingOptions, openMyProfile, saveProfileEdits, openEditProfile, closeEditProfile, openProfilePopup, openFullProfile, cancelEditProfile, deletePerson, removeLink, openDeleteMyProfile, searchRelativeByUid, linkByUniqueId, approveIncoming, rejectIncoming,
   loadMemories, addMemory, deleteMemory,
@@ -6419,6 +6473,8 @@ function openProfileInvite(id) {
   document.body.appendChild(ov);
 }
 function closeProfileInvite() { document.getElementById("inviteModal")?.remove(); }
+let inviteWaUrl = "";
+function openProfileInviteWhatsApp() { if (inviteWaUrl) openExternalUrl(inviteWaUrl).catch(() => toast("WhatsApp nahi khul paya - Copy link karke bhejo")); }
 async function generateProfileInvite() {
   const p = personById(inviteDraftPerson);
   if (!p) return;
@@ -6428,13 +6484,13 @@ async function generateProfileInvite() {
   const { data, error } = await supabase.rpc("create_profile_invite", { p_person_id: p.id, p_make_admin: makeAdmin, p_days: days });
   if (error) { toast(/create_profile_invite|function|schema cache/i.test(error.message) ? "Run supabase-profile-invite.sql in Supabase first" : error.message); return; }
   const link = `${location.origin}${location.pathname}?invite=${data.token}`;
-  const wa = `https://wa.me/?text=${encodeURIComponent(`👋 Hi!\nआपको FamilyTree में शामिल होने के लिए आमंत्रित किया गया है।\n\n✅ अपना पारिवारिक वृक्ष बनाएं\n✅ परिवार के सदस्यों को जोड़ें\n✅ यादें, फोटो और जानकारी सुरक्षित रखें\n✅ कहीं से भी, कभी भी एक्सेस करें\n\n(${p.name} की प्रोफ़ाइल तैयार है)\nFamilyTree खोलें 👉 ${link}`)}`;
+  inviteWaUrl = `https://wa.me/?text=${encodeURIComponent(`👋 Hi!\nआपको FamilyTree में शामिल होने के लिए आमंत्रित किया गया है।\n\n✅ अपना पारिवारिक वृक्ष बनाएं\n✅ परिवार के सदस्यों को जोड़ें\n✅ यादें, फोटो और जानकारी सुरक्षित रखें\n✅ कहीं से भी, कभी भी एक्सेस करें\n\n(${p.name} की प्रोफ़ाइल तैयार है)\nFamilyTree खोलें 👉 ${link}`)}`;
   const body = document.getElementById("inviteBody"), foot = document.querySelector("#inviteModal .modal-foot");
   if (!body || !foot) return;
   body.innerHTML = `<p style="margin:0">✅ Link ready — <b>${data.make_admin ? "Admin bhi banega" : "Sirf member banega"}</b>.</p>
     <input id="inviteLinkText" readonly value="${esc(link)}" onclick="this.select()" style="width:100%">
     <p class="muted" style="font-size:12.5px;margin:0">Valid till ${esc(fmtDate(data.expires_at))}, sirf ek baar chalega. Ye link dobara nahi dikhega, aur naya link banane par purana band ho jayega.</p>`;
-  foot.innerHTML = `<button class="ghost" onclick="revokeProfileInvite('${esc(p.id)}')">Link band karo</button><a class="secondary" style="padding:10px 16px;border-radius:12px;text-decoration:none" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a><button class="primary" onclick="copyProfileInvite()">Copy link</button>`;
+  foot.innerHTML = `<button class="ghost" onclick="revokeProfileInvite('${esc(p.id)}')">Link band karo</button><button type="button" class="secondary" onclick="openProfileInviteWhatsApp()">WhatsApp</button><button class="primary" onclick="copyProfileInvite()">Copy link</button>`;
 }
 async function copyProfileInvite() {
   const t = document.getElementById("inviteLinkText")?.value || "";
@@ -6643,11 +6699,32 @@ async function loadProductionState(user) {
     Promise.resolve(supabase.rpc('is_main_admin')).catch(() => ({ data: false }))
   ]);
   pre.catch(() => {}); // errors are re-thrown where the results are used below
+  /* The tree owner used to see FEWER members than an admin of the same tree (195 vs 316): the owner read tree_members / persons
+     straight from the tables, where row-level security (and one huge .in(...) URL) can hide rows, while an admin reads the whole
+     tree through the security-definer get_joined_tree() function. Now the owner reads both ways and merges them. */
+  const treeRpcP = Promise.resolve(supabase.rpc('get_joined_tree', { p_tree_id: treeId })).catch(e => ({ data: null, error: e }));
   const { data: members, error: me } = await supabase.from('tree_members').select('person_id, role').eq('tree_id', treeId); if (me) throw me;
-  const memberIds = (members || []).map(x => x.person_id);
-  const memberRoleById = Object.fromEntries((members || []).map(x => [x.person_id, x.role]));
+  const treeRpc = await treeRpcP;
+  if (treeRpc.error) logErr('get_joined_tree (owner view)', treeRpc.error);
+  const rpcTree = treeRpc.error ? null : treeRpc.data;
+  const memberRows = [...(members || [])];
+  if (rpcTree) { const seen = new Set(memberRows.map(x => x.person_id)); (rpcTree.members || []).forEach(m => { if (!seen.has(m.person_id)) { memberRows.push({ person_id: m.person_id, role: m.role }); seen.add(m.person_id); } }); }
+  const memberIds = memberRows.map(x => x.person_id);
+  const memberRoleById = Object.fromEntries(memberRows.map(x => [x.person_id, x.role]));
+  const rpcRels = (rpcTree && rpcTree.relationships) || [];
   let people = [];
-  if (memberIds.length) { const { data, error } = await supabase.from('persons').select('*').in('id', memberIds); if (error) throw error; people = (data || []).filter(p => !(p.details && p.details.deleted) && p.status !== 'merged'); }
+  if (memberIds.length) {
+    const byId = new Map();
+    const addPeople = list => (list || []).forEach(p => { if (p && p.id && !byId.has(p.id)) byId.set(p.id, p); });
+    // direct read, 80 ids per request (hundreds of ids in one .in() make the URL too long)
+    let directErr = null;
+    const chunks = []; for (let i = 0; i < memberIds.length; i += 80) chunks.push(memberIds.slice(i, i + 80));
+    const parts = await Promise.all(chunks.map(c => supabase.from('persons').select('*').in('id', c)));
+    parts.forEach(r => { if (r.error) directErr = directErr || r.error; else addPeople(r.data); });
+    if (rpcTree) addPeople(rpcTree.persons);
+    if (directErr && !rpcTree) throw directErr;
+    people = [...byId.values()].filter(p => !(p.details && p.details.deleted) && p.status !== 'merged');
+  }
   if (!people.some(p => p.claimed_by === user.id)) {
     const { data: mine, error } = await supabase.from('persons').select('*').eq('claimed_by', user.id).limit(1).maybeSingle();
     if (error) throw error;
@@ -6671,7 +6748,7 @@ async function loadProductionState(user) {
     }
   } catch (e) { console.warn('family_one_hop unavailable', e); }
   const ids = people.map(p => p.id);
-  let relationships=[]; if (ids.length) { const { data, error } = relR; if (error) throw error; relationships=[...(data||[]), ...extRels.filter(x => !(data||[]).some(d => d.id === x.id))].filter(r=>{ if (r.status==='removed') { removedEdgeKeys.add(edgeKey(r.person_a_id, r.person_b_id, r.relationship_type)); return false; } return ids.includes(r.person_a_id) && ids.includes(r.person_b_id); }).map(r=>({id:r.id,from:r.person_a_id,to:r.person_b_id,type:r.relationship_type,status:r.status,tree_id:r.tree_id})); }
+  let relationships=[]; if (ids.length) { const { data: relDirect, error } = relR; if (error) throw error; const haveRel = new Set((relDirect||[]).map(d => d.id)); const data = [...(relDirect||[]), ...rpcRels.filter(x => x && !haveRel.has(x.id))]; relationships=[...(data||[]), ...extRels.filter(x => !(data||[]).some(d => d.id === x.id))].filter(r=>{ if (r.status==='removed') { removedEdgeKeys.add(edgeKey(r.person_a_id, r.person_b_id, r.relationship_type)); return false; } return ids.includes(r.person_a_id) && ids.includes(r.person_b_id); }).map(r=>({id:r.id,from:r.person_a_id,to:r.person_b_id,type:r.relationship_type,status:r.status,tree_id:r.tree_id})); }
   const { data: posts, error: postErr } = postsR; if (postErr) throw postErr;
   const { data: events, error: eventErr } = eventsR; if (eventErr) throw eventErr;
   const { data: merges, error: mergeErr } = mergesR; if (mergeErr) throw mergeErr;

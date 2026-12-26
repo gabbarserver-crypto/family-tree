@@ -528,7 +528,10 @@ input[type=search]{-webkit-appearance:none;appearance:none}
   .person-created{width:auto;margin-left:56px}
   .person-created::before{content:"Created: "}
   .person-status{width:auto}
-  .person-side{min-width:0;margin-left:auto}
+  /* action buttons (Make/Remove admin, Invite, Delete) get their own full-width line with readable labels */
+  .person-side{min-width:0;margin-left:0;flex:1 1 100%;flex-wrap:wrap;justify-content:flex-end !important;gap:8px}
+  .person-side button{min-height:40px}
+  .person-side:empty{display:none}
 }
 
 /* ---- touch devices: comfortable tap targets ---- */
