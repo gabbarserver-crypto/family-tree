@@ -383,7 +383,7 @@ function labelOfPath(path, toId) {
   const targetGender = personById(toId)?.gender;
   if (blood.length === 0 && spouseHops === 1) return targetGender === "Male" ? "Husband" : targetGender === "Female" ? "Wife" : "Spouse";
   let label = labelFromUpsDowns(ups, downs, targetGender);
-  if (spouseHops > 0) label += "-in-law";
+  if (spouseHops > 0) label = label.replace(/^[^,]+/, "$&-in-law");   // "2nd cousin-in-law, 1x removed"
   return label;
 }
 
@@ -5493,6 +5493,66 @@ window.addEventListener("resize", () => fitRelTrees());
     w.dataset.user = "1"; rtSet(w, (+w.dataset.sc || 1) * Math.exp(-e.deltaY * 0.0015), ax, ay);
   }, { passive: false });
 })();
+/* All relationships in ONE chart: every person appears once, each relationship is drawn in its own colour.
+   First path is laid out to the left of A's line, the others to the right. */
+const RT_COLORS = ["#6b3fa0", "#d9730d", "#0f8a7e", "#c2255c"];
+function relationCombinedHTML(fromId, list) {
+  const W = 132, H = 66, CX = 164, RY = 122, PAD = 24;
+  const pos = new Map([[fromId, { col: 0, row: 0 }]]), taken = new Set(["0,0"]), edges = new Map();
+  list.forEach((r, k) => {
+    let prev = fromId; const side = k === 0 ? -1 : 1;
+    r.path.forEach(st => {
+      const id = st.personId;
+      if (!pos.has(id)) {
+        const q = pos.get(prev), row = q.row + (st.dir === "up" ? -1 : st.dir === "down" ? 1 : 0);
+        let col = q.col + (st.dir === "spouse" ? side : 0);
+        while (taken.has(col + "," + row)) col += side;
+        taken.add(col + "," + row); pos.set(id, { col, row });
+      }
+      const key = [prev, id].sort().join("|");
+      if (!edges.has(key)) edges.set(key, { a: prev, b: id, dir: st.dir, used: [] });
+      edges.get(key).used.push(k);
+      prev = id;
+    });
+  });
+  const all = [...pos.values()], minRow = Math.min(...all.map(q => q.row)), maxRow = Math.max(...all.map(q => q.row));
+  const minCol = Math.min(...all.map(q => q.col)), maxCol = Math.max(...all.map(q => q.col));
+  const X = q => PAD + (q.col - minCol) * CX, Y = q => PAD + (q.row - minRow) * RY;
+  const totalW = PAD * 2 + (maxCol - minCol) * CX + W, totalH = PAD * 2 + (maxRow - minRow) * RY + H + 30;
+  const word = (dir, id) => {
+    const g = personById(id)?.gender, pick = (m, f, n) => g === "Male" ? m : g === "Female" ? f : n;
+    return dir === "up" ? pick("Father", "Mother", "Parent") : dir === "down" ? pick("Son", "Daughter", "Child") : pick("Husband", "Wife", "Spouse");
+  };
+  let lines = "", pills = "";
+  const usedPills = new Set();
+  edges.forEach(e => {
+    const A = pos.get(e.a), B = pos.get(e.b);
+    const color = e.used.length > 1 ? "#8d8579" : RT_COLORS[e.used[0] % RT_COLORS.length];
+    let d, lx, ly;
+    if (e.dir === "spouse" && A.row === B.row && Math.abs(A.col - B.col) === 1) {
+      const y = Y(A) + H / 2, x1 = Math.min(X(A), X(B)) + W, x2 = Math.max(X(A), X(B));
+      d = `M${x1} ${y} H${x2}`; lx = (x1 + x2) / 2; ly = y - 16;
+    } else if (e.dir === "spouse") {          // far apart: go round underneath the cards
+      const lane = Math.max(Y(A), Y(B)) + H + 38;
+      d = `M${X(A) + W / 2} ${Y(A) + H} V${lane} H${X(B) + W / 2} V${Y(B) + H}`; lx = (X(A) + X(B) + W) / 2; ly = lane;
+    } else {
+      const up = e.dir === "up", U = up ? B : A, L = up ? A : B;
+      const x1 = X(U) + W / 2, x2 = X(L) + W / 2, mid = Y(L) - (RY - H) / 2;
+      d = `M${x1} ${Y(U) + H} V${mid} H${x2} V${Y(L)}`; lx = x2; ly = mid;
+    }
+    while (usedPills.has(lx + "," + ly)) ly -= 20;   // father and mother lines meet above the child: stack their labels
+    usedPills.add(lx + "," + ly);
+    lines += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.5"/>`;
+    pills += `<span class="rt-pill" style="left:${lx}px;top:${ly}px;color:${color}">${esc(word(e.dir, e.b))}</span>`;
+  });
+  const bId = list[0].path[list[0].path.length - 1].personId;
+  const cards = [...pos].map(([id, q]) => {
+    const pp = personById(id) || { name: "?" }, end = id === fromId ? "start" : id === bId ? "end" : "";
+    return `<div class="rt-card ${end}" style="left:${X(q)}px;top:${Y(q)}px;width:${W}px;height:${H}px">${avatarHTML(pp, "rt-av")}<span class="rt-name">${esc(pp.name)}</span>${end ? `<span class="rt-tag">${end === "start" ? "A" : "B"}</span>` : ""}</div>`;
+  }).join("");
+  const legend = list.map((r, i) => `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:14px;font-weight:700"><span style="width:18px;height:4px;border-radius:2px;background:${RT_COLORS[i % RT_COLORS.length]}"></span>${esc(r.label)}</span>`).join("");
+  return `<div style="margin-top:10px">${legend}</div><div class="rt-box"><div class="rt-tools"><button type="button" class="secondary" onclick="relZoom(this,-0.2)" aria-label="Zoom out">−</button><span class="rt-pct">100%</span><button type="button" class="secondary" onclick="relZoom(this,0.2)" aria-label="Zoom in">＋</button><button type="button" class="ghost" onclick="relFit(this)">Fit</button></div><div class="rt-wrap" data-w="${totalW}" data-h="${totalH}"><div class="rt-sizer" style="width:${totalW}px;height:${totalH}px"><div class="rt-canvas" style="width:${totalW}px;height:${totalH}px"><svg width="${totalW}" height="${totalH}" class="rt-svg">${lines}</svg>${pills}${cards}</div></div></div></div>`;
+}
 /* One result card: "<b> is <label> of <a>" + the path chart. */
 function relResultHTML(a, b) {
   const result = deriveRelationship(a.id, b.id);
@@ -5504,7 +5564,10 @@ function relResultHTML(a, b) {
     return `<div class="card" style="margin-top:10px">
       <strong>${head}</strong>
       <p class="muted" style="margin:6px 0 0">Dono ke beech ${all.length} alag rishte hain, har ek neeche dikhaya gaya hai.</p>
+      ${relationCombinedHTML(a.id, all)}
+      <details style="margin-top:12px" ontoggle="fitRelTrees()"><summary>Alag-alag chart dekhein</summary>
       ${all.map((r, i) => `<div class="rel-multi" style="margin-top:14px"><div style="font-weight:700;margin-bottom:4px"><span style="display:inline-block;min-width:22px;height:22px;line-height:22px;text-align:center;border-radius:11px;background:var(--plum,#4b2e6b);color:#fff;font-size:12px;margin-right:8px">${i + 1}</span>${esc(r.label)}</div>${relationTreeHTML(a.id, r.path)}</div>`).join("")}
+      </details>
     </div>`;
   }
   return `<div class="card" style="margin-top:10px">
