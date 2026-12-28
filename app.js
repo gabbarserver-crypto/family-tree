@@ -374,25 +374,67 @@ function labelFromUpsDowns(ups, downs, gender) {
   return `${ordinal(degree)} cousin` + (removed ? `, ${removed}x removed` : "");
 }
 
-/* Full derivation: path -> { label, chainNames, hasInLaw } */
-function deriveRelationship(fromId, toId) {
-  const path = findRelationshipPath(fromId, toId);
-  if (path === null) return { label: "Not connected", chain: [], path: null };
-  if (path.length === 0) return { label: "Same person", chain: [personById(fromId)?.name], path: [] };
+/* Label for ONE path (shared by the single-answer and the all-relationships code) */
+function labelOfPath(path, toId) {
   const spouseHops = path.filter(s => s.dir === "spouse").length;
   const blood = path.filter(s => s.dir !== "spouse");
   const ups = blood.filter(s => s.dir === "up").length;
   const downs = blood.filter(s => s.dir === "down").length;
   const targetGender = personById(toId)?.gender;
-  let label;
-  if (blood.length === 0 && spouseHops === 1) {
-    label = targetGender === "Male" ? "Husband" : targetGender === "Female" ? "Wife" : "Spouse";
-  } else {
-    label = labelFromUpsDowns(ups, downs, targetGender);
-    if (spouseHops > 0) label += "-in-law";
-  }
+  if (blood.length === 0 && spouseHops === 1) return targetGender === "Male" ? "Husband" : targetGender === "Female" ? "Wife" : "Spouse";
+  let label = labelFromUpsDowns(ups, downs, targetGender);
+  if (spouseHops > 0) label += "-in-law";
+  return label;
+}
+
+/* Full derivation: path -> { label, chainNames, hasInLaw } */
+function deriveRelationship(fromId, toId) {
+  const path = findRelationshipPath(fromId, toId);
+  if (path === null) return { label: "Not connected", chain: [], path: null };
+  if (path.length === 0) return { label: "Same person", chain: [personById(fromId)?.name], path: [] };
   const chain = [personById(fromId)?.name, ...path.map(s => personById(s.personId)?.name)];
-  return { label, chain, path };
+  return { label: labelOfPath(path, toId), chain, path };
+}
+
+/* Two people can be related in MORE than one way (e.g. 2nd cousins by blood AND brothers-in-law through a marriage).
+   The shortest path only finds one of them, so this walks every simple path that is at most 3 steps longer than the shortest,
+   keeps the shortest path for each DIFFERENT label, and returns them shortest-first (at most `max`). */
+function findRelationshipPaths(fromId, toId, max = 4) {
+  if (fromId === toId) return [];
+  const shortest = findRelationshipPath(fromId, toId);
+  if (shortest === null) return [];
+  const limit = Math.max(shortest.length + 3, 8);
+  const nbrs = id => [
+    ...parentsOf(id).map(x => ({ id: x, dir: "up" })),
+    ...childrenOf(id).map(x => ({ id: x, dir: "down" })),
+    ...spousesOf(id).map(x => ({ id: x, dir: "spouse" }))
+  ];
+  const dist = new Map([[toId, 0]]);                 // steps from every person to the target (the graph is symmetric)
+  for (let q = [toId], i = 0; i < q.length; i++) nbrs(q[i]).forEach(n => { if (!dist.has(n.id)) { dist.set(n.id, dist.get(q[i]) + 1); q.push(n.id); } });
+  const found = new Map();                            // label -> shortest path with that label
+  const consider = path => { const l = labelOfPath(path, toId); const old = found.get(l); if (!old || path.length < old.length) found.set(l, path); };
+  consider(shortest);
+  let budget = 30000;
+  const seen = new Set([fromId]);
+  const walk = (cur, path) => {
+    if (budget-- <= 0) return;
+    for (const n of nbrs(cur)) {
+      if (seen.has(n.id)) continue;
+      const d = dist.get(n.id); if (d === undefined || path.length + 1 + d > limit) continue;
+      const np = [...path, { dir: n.dir, personId: n.id }];
+      const last = path[path.length - 1];
+      if (last) {
+        const prev = path.length > 1 ? path[path.length - 2].personId : fromId;
+        if (last.dir === "down" && n.dir === "up") continue;                                            // child -> other parent is not a second relation
+        if (last.dir === "up" && n.dir === "spouse" && parentsOf(prev).includes(n.id)) continue;        // mother -> father is just "Father"
+        if (last.dir === "spouse" && n.dir === "down" && childrenOf(prev).includes(n.id)) continue;     // spouse -> own child is just "Son/Daughter"
+      }
+      if (n.id === toId) { consider(np); continue; }
+      seen.add(n.id); walk(n.id, np); seen.delete(n.id);
+    }
+  };
+  walk(fromId, []);
+  return [...found.entries()].map(([label, path]) => ({ label, path })).sort((x, y) => x.path.length - y.path.length).slice(0, max);
 }
 
 /* Generation index of every person reachable from `rootId` (0 = root,
@@ -2661,7 +2703,7 @@ function treeZoom(n) { setTreeScale(treeScale * n); }
 function treeFit() { // whole tree visible on screen
   const canvas = document.getElementById("treeCanvas"), stage = document.getElementById("treeStage");
   if (!canvas || !stage) return;
-  treeScale = Math.max(TREE_MIN_SCALE, Math.min(1, (canvas.clientWidth - 48) / Math.max(stage.offsetWidth, 1)));
+  treeScale = Math.max(0.2, Math.min(1, (canvas.clientWidth - 48) / Math.max(stage.offsetWidth, 1)));   // Fit may go below the pinch minimum so a wide tree really fits
   syncTreeSize(); canvas.scrollLeft = 0;
 }
 function treeReset() { treeScale = 1; if (treeFolded.size) { treeFolded = new Set(); render(); requestAnimationFrame(() => { drawTreeConnectors(); centerTreeOnMe(); }); return; } syncTreeSize(); centerTreeOnMe(); }
@@ -5455,6 +5497,16 @@ window.addEventListener("resize", () => fitRelTrees());
 function relResultHTML(a, b) {
   const result = deriveRelationship(a.id, b.id);
   if (result.path === null) return `<div class="card" style="margin-top:10px"><strong>${esc(b.name)} isn't connected to ${esc(a.name)} in the graph yet.</strong><p class="muted" style="margin-top:6px">Add a parent, spouse or child edge to connect them.</p></div>`;
+  const all = a.id === b.id ? [] : findRelationshipPaths(a.id, b.id, 4);
+  if (all.length > 1) {   // related in more than one way: say so and draw one chart per relationship
+    const names = all.map(r => esc(r.label));
+    const head = `${esc(b.name)} is ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} of ${esc(a.name)}.`;
+    return `<div class="card" style="margin-top:10px">
+      <strong>${head}</strong>
+      <p class="muted" style="margin:6px 0 0">Dono ke beech ${all.length} alag rishte hain, har ek neeche dikhaya gaya hai.</p>
+      ${all.map((r, i) => `<div class="rel-multi" style="margin-top:14px"><div style="font-weight:700;margin-bottom:4px"><span style="display:inline-block;min-width:22px;height:22px;line-height:22px;text-align:center;border-radius:11px;background:var(--plum,#4b2e6b);color:#fff;font-size:12px;margin-right:8px">${i + 1}</span>${esc(r.label)}</div>${relationTreeHTML(a.id, r.path)}</div>`).join("")}
+    </div>`;
+  }
   return `<div class="card" style="margin-top:10px">
     <strong>${esc(b.name)} is ${a.id === b.id ? "" : `${result.label} of`} ${esc(a.name)}${a.id === b.id ? " (same person)" : ""}.</strong>
     ${result.path.length ? relationTreeHTML(a.id, result.path) : ""}
