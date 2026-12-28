@@ -5497,10 +5497,11 @@ window.addEventListener("resize", () => fitRelTrees());
    First path is laid out to the left of A's line, the others to the right. */
 const RT_COLORS = ["#6b3fa0", "#d9730d", "#0f8a7e", "#c2255c"];
 function relationCombinedHTML(fromId, list) {
-  const W = 132, H = 66, CX = 164, RY = 122, PAD = 24;
+  const W = 132, H = 66, CX = 190, RY = 122, PAD = 24;
   const pos = new Map([[fromId, { col: 0, row: 0 }]]), taken = new Set(["0,0"]), edges = new Map();
-  list.forEach((r, k) => {
-    let prev = fromId; const side = k === 0 ? -1 : 1;
+  // with a one-step relation (Husband/Wife), the longest route is laid out first (to the right) so the couple ends up side by side
+  list.map((r, k) => [r, k]).sort((x, y) => list[0].path.length === 1 ? y[0].path.length - x[0].path.length : 0).forEach(([r, k], n) => {
+    let prev = fromId; const side = (n === 0) === (list[0].path.length === 1) ? 1 : -1;
     r.path.forEach(st => {
       const id = st.personId;
       if (!pos.has(id)) {
