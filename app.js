@@ -1,6 +1,7 @@
 import { supabase, supabaseConfigured, signInWithGoogle, signInWithFacebook, handleNativeAuthUrl, sendPhoneOtp, verifyPhoneOtp, startPhoneLink, verifyPhoneLink, signUpUsername, signInUsername, signInEmailPassword, signUpEmailPassword, signInPhonePassword, setAccountPassword, isUsernameEmail, setUsername } from "./supabase.js";
 import { importGedcomFile, treeToGedcom } from "./gedcom.js";
 import { webPushSupported, webPushPermission, getWebPushToken, requestWebPush } from "./webpush.js";
+import { createCalendar, fetchGoogleHolidays } from "./calendar.js";
 
 /* ==========================================================================
    FamilyTree — integrated app (V1 core + V3 Tree, V4 Merge, V5 Profiles,
@@ -651,7 +652,7 @@ const GAMES_URL = "https://games.1infinity.online/games/auth.html?redirect=index
 const NAV = [
   { group: "Family", items: [
     ["home", "Home", "🏠"], ["tree", "My Tree", "img:/assets/tree-logo-icon.png"], ["people", "Members", "👨‍👩‍👧"],
-    ["importGed", "Import/Export", "🔄"], ["relationship", "Relationship", "🔗"], ["horoscope", "Horoscope", "img:/assets/horoscope-icon.png"]
+    ["importGed", "Import/Export", "🔄"], ["relationship", "Relationship", "🔗"], ["horoscope", "Horoscope", "img:/assets/horoscope-icon.png"], ["calendar", "Calendar", "📅"]
   ]},
   { group: "Social", items: [
     ["wall", "Family Wall", "📝"], ["events", "Events", "📅"], ["invitations", "Invitation Checklist", "✉️"], ["friends", "Friends", "🧑‍🤝‍🧑"], ["sharing", "Connections", "🤝"], ["games", "Games", "🎮"]
@@ -1351,7 +1352,7 @@ function switchRole() {}
 function pageView(p) {
   const map = {
     home, tree, add, addRelative, people, merge, relationship, profile: () => profile(activeProfileId || me().id),
-    wall, friends: friendsPage, events: eventsPage, invitations: invitationsPage, sharing, support, admin, treeAdmins: people, importGed, horoscope: horoscopePage, editlog: editlogPage, games: gamesPage
+    wall, friends: friendsPage, events: eventsPage, invitations: invitationsPage, sharing, support, admin, treeAdmins: people, importGed, horoscope: horoscopePage, calendar: calendarPage, editlog: editlogPage, games: gamesPage
   };
   if (p === "admin" && !isStaff()) return accessDenied();
   if (p === "editlog" && !canEditTree()) return accessDenied("Tree admin access required", "Only this tree's owner or admins can see the activity log.");
@@ -1658,6 +1659,50 @@ function horoscopePage() {
     ${astroKundliCardHTML()}
     ${astroLinkCardHTML()}`;
 }
+/* ---------------- Calendar tab ---------------- */
+const calState = { y: 0, m: 0, d: 0, mode: "all" };
+let calApi;
+const calGoogle = {};   // year -> "loading" | "ok" | "error"
+function calLoadHolidays(year) {
+  const key = import.meta.env.VITE_GOOGLE_CALENDAR_API_KEY;
+  if (!key || calGoogle[year]) return;
+  calGoogle[year] = "loading";
+  fetchGoogleHolidays(year, key)
+    .then(map => { calApi.addHolidays(map); calGoogle[year] = "ok"; })
+    .catch(e => { console.warn("Google holidays:", e.message); calGoogle[year] = "error"; })
+    .finally(() => { if (location.hash === "#calendar") render(); });
+}
+function calendarPage() {
+  calApi ||= createCalendar({ panchangAt, sunTimes: sunTimesIST, moon: moonSiderealLongitude, sun: sunSiderealLongitude });
+  if (!calState.y) { const t = istNowParts(); Object.assign(calState, { y: t.y, m: t.m, d: t.d }); }
+  const { y, m, d, mode } = calState, [city, lat, lng] = horoCity(), t = istNowParts();
+  calLoadHolidays(y);
+  const showP = mode !== "holiday", showH = mode !== "panchang";
+  const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(), count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let cells = "<span></span>".repeat(first), list = "";
+  for (let i = 1; i <= count; i++) {
+    const x = calApi.day(y, m, i, lat, lng), names = [...(showH ? x.holidays : []), ...x.fest];
+    const red = (first + i - 1) % 7 === 0 || (showH && x.holidays.length);
+    cells += `<button type="button" class="cal-day${i === d ? " sel" : ""}${red ? " off" : ""}${t.y === y && t.m === m && t.d === i ? " today" : ""}" aria-pressed="${i === d}" aria-label="${i} ${esc(names.join(", "))}" onclick="calPick(${i})"><b>${i}</b>${showP ? `<small>${x.tn === 15 ? "🌕" : x.tn === 30 ? "🌑" : (x.paksha === "Shukla" ? "S " : "K ") + ((x.tn - 1) % 15 + 1)}</small>` : ""}${names.length ? "<i></i>" : ""}</button>`;
+    if (names.length) list += `<div class="row"><span class="muted">${i}</span><span>${esc(names.join(", "))}</span></div>`;
+  }
+  const x = calApi.day(y, m, d, lat, lng), row = (a, b) => `<div class="row"><span class="muted">${a}</span><span>${esc(b)}</span></div>`;
+  const title = new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  const tab = (id, label) => `<button type="button" class="${mode === id ? "primary" : "secondary"}" aria-pressed="${mode === id}" onclick="calMode('${id}')">${label}</button>`;
+  return `<div class="page-head"><h2>📅 Calendar</h2><p class="muted">Panchang, tyohaar aur chhuttiyan · ${esc(city)}</p></div>
+    <div class="cal-tabs">${tab("all", "Sab")}${tab("panchang", "Panchang")}${tab("holiday", "Holiday")}</div>
+    <div class="card"><div class="cal-head"><button type="button" class="iconbtn" aria-label="Pichhla mahina" onclick="calMove(-1)">‹</button><h3>${title}</h3><button type="button" class="iconbtn" aria-label="Agla mahina" onclick="calMove(1)">›</button></div>
+      <div class="cal-grid">${["Ravi","Som","Mangal","Budh","Guru","Shukra","Shani"].map(w => `<em>${w.slice(0, 3)}</em>`).join("")}${cells}</div></div>
+    <div class="card"><h3>${d} ${title}</h3>${[...(showH ? x.holidays : []), ...x.fest].map(n => `<p><b>${esc(n)}</b></p>`).join("")}
+      ${showP ? row("Hindu mahina", x.month) + row("Tithi", `${x.paksha} ${x.tithi}`) + row("Nakshatra", x.nakshatra) + row("Yoga", x.yoga) + row("Karana", x.karana) + row("Sunrise / Sunset", `${fmtMin(x.st.rise)} / ${fmtMin(x.st.set)}`) : ""}</div>
+    <div class="card"><h3>Is mahine ke tyohaar${showH ? " aur chhuttiyan" : ""}</h3>${list || `<p class="muted">Is mahine list mein kuch nahi hai.</p>`}
+      ${showH ? `<div class="muted" style="font-size:11.5px;margin-top:8px">${calGoogle[y] === "ok" ? "Chhuttiyan: Google Calendar (Holidays in India)" : calGoogle[y] === "loading" ? "Google se chhuttiyan aa rahi hain…" : "Chhuttiyan app ki local list se"}</div>` : ""}</div>`;
+}
+function calPick(d) { calState.d = d; render(); }
+function calMode(mode) { calState.mode = mode; render(); }
+function calMove(step) { const t = new Date(Date.UTC(calState.y, calState.m - 1 + step, 1)); Object.assign(calState, { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: 1 }); render(); }
+Object.assign(window, { calPick, calMode, calMove });
+
 function openHoroscope() {
   if (/^https:\/\//i.test(HOROSCOPE_URL)) window.open(HOROSCOPE_URL, "_blank", "noopener");
   else go("horoscope");
