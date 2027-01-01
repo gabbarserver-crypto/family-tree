@@ -2418,17 +2418,17 @@ function applyTreeOpen(gens) {
 function applyTreeFold(gens, centerId) {
   const couple = coupleOf((branchView && branchView.id) || centerId);
   const keep = new Set([...lineOf(centerId), ...(couple ? lineOf(couple.h) : [])]);   // never hide the focus person or their elders
-  const elders = new Set([...keep].filter(x => x !== centerId && !(couple && (x === couple.w || x === couple.h))));
-  treeFoldable = new Set(Object.keys(gens).filter(id => !elders.has(id) && !(branchView && branchView.id === id) &&
+  treeFoldable = new Set(Object.keys(gens).filter(id => !(id === centerId || (couple && (id === couple.w || id === couple.h))) && !(branchView && branchView.id === id) &&
     parentsOf(id).some(p => p in gens) && childrenOf(id).some(c => c in gens)));
   const hidden = new Set();
-  const hideKidsOf = id => [id, ...spousesOf(id)].forEach(a => childrenOf(a).forEach(c => {
-    if (!(c in gens) || keep.has(c) || hidden.has(c)) return;
+  // Hiding an elder (e.g. father or grandfather) hides the whole line below, including me; the elder's own card stays.
+  const hideKidsOf = (id, all) => [id, ...spousesOf(id)].forEach(a => childrenOf(a).forEach(c => {
+    if (!(c in gens) || (!all && keep.has(c)) || hidden.has(c)) return;
     hidden.add(c);
-    spousesOf(c).forEach(s => { if (!keep.has(s) && !parentsOf(s).some(p => p in gens)) hidden.add(s); });
-    hideKidsOf(c);
+    spousesOf(c).forEach(s => { if ((all || !keep.has(s)) && !parentsOf(s).some(p => p in gens)) hidden.add(s); });
+    hideKidsOf(c, all);
   }));
-  treeFoldable.forEach(id => { if (treeFolded.has(id)) hideKidsOf(id); });
+  treeFoldable.forEach(id => { if (treeFolded.has(id)) hideKidsOf(id, keep.has(id)); });
   hidden.forEach(id => delete gens[id]);
   return gens;
 }
@@ -2612,9 +2612,9 @@ function branchNode(p, isCenter) {
   const foldable = treeFoldable.has(p.id), folded = foldable && isFolded(p.id);
   const opened = treeOpened.has(p.id), canOpen = opened || treeExpandable.has(p.id);
   const centerBadge = canOpen
-    ? `<button type="button" class="tree-badge right own-tree"${opened ? ' style="background:#2e9e5b;border-color:#fff"' : ""} title="${opened ? "Family band karein" : "Family yahin kholein"}" aria-expanded="${opened}" onclick="event.stopPropagation();toggleOpen('${jsq(p.id)}')"><img src="/assets/tree-icon-grey.png" alt="Tree"${opened ? ' style="filter:brightness(0) invert(1)"' : ""}></button>`
+    ? `<button type="button" class="tree-badge right own-tree"${opened ? ' style="border:3px solid #2e9e5b"' : ""} title="${opened ? "Family band karein" : "Family yahin kholein"}" aria-expanded="${opened}" onclick="event.stopPropagation();toggleOpen('${jsq(p.id)}')"><img src="/assets/tree-icon-grey.png" alt="Tree"${opened ? '' : ""}></button>`
     : foldable
-    ? `<button type="button" class="tree-badge right own-tree" style="background:${folded ? "#f08a24" : "#2e9e5b"};border-color:#fff" title="${folded ? "Bachhe dikhayein" : "Bachhe chhupayein"}" aria-expanded="${!folded}" onclick="event.stopPropagation();toggleFold('${jsq(p.id)}')"><img src="/assets/tree-icon-grey.png" alt="Tree" style="filter:brightness(0) invert(1)"></button>`
+    ? `<button type="button" class="tree-badge right own-tree" style="border:3px solid ${folded ? "#f08a24" : "#2e9e5b"}" title="${folded ? "Bachhe dikhayein" : "Bachhe chhupayein"}" aria-expanded="${!folded}" onclick="event.stopPropagation();toggleFold('${jsq(p.id)}')"><img src="/assets/tree-icon-grey.png" alt="Tree"></button>`
     : hasOwnTree ? `<button type="button" class="tree-badge right own-tree" title="${badgeTitle}" onclick="event.stopPropagation();${badgeClick}"><img src="/assets/tree-icon-grey.png" alt="Tree"></button>` : "";
   const dodYear = p.details?.dod ? new Date(p.details.dod).getFullYear() : "";
   const years = p.dob ? `${new Date(p.dob).getFullYear()} –${dodYear ? " " + dodYear : ""}` : (dodYear ? `– ${dodYear}` : "–");
