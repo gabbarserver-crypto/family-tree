@@ -8,6 +8,7 @@ const FESTIVALS = [
   [7,1,"rise","Govardhan Puja"],[7,2,"aft","Bhai Dooj"],[7,6,"set","Chhath Puja"],[7,15,"rise","Guru Nanak Jayanti"],
   [10,5,"noon","Vasant Panchami"],[10,29,"night","Maha Shivratri"],[11,15,"set","Holika Dahan"]
 ];
+const JAYANTI = { "01-12":"Swami Vivekananda Jayanti", "01-13":"Lohri", "01-23":"Netaji Jayanti", "01-30":"Shaheed Diwas" };
 const NATIONAL = { "01-26":"Republic Day", "04-14":"Ambedkar Jayanti", "05-01":"Labour Day", "08-15":"Independence Day", "10-02":"Gandhi Jayanti", "12-25":"Christmas" };
 /* Saal-dar-saal badalne wali chhuttiyan (Eid, Good Friday, state holidays): sarkari list se yahan jodein. */
 const EXTRA = { "2027-03-26":"Good Friday" };
@@ -70,6 +71,7 @@ export function createCalendar(P) {   // P: { panchangAt, sunTimes, moon, sun }
     const st = P.sunTimes(y, m, d, lat, lng), jd = jdAt(y, m, d, st.rise), pj = P.panchangAt(jd), lm = lunarMonth(jd);
     const shown = pj.paksha === "Krishna" ? (lm.i + 1) % 12 : lm.i;   // North Indian (purnimanta) month name
     const fest = festivalsOn(y, m, d, lat, lng);
+    if (JAYANTI[iso.slice(5)]) fest.push(JAYANTI[iso.slice(5)]);
     const y1 = new Date(Date.UTC(y, m - 1, d - 1));
     if (festivalsOn(y1.getUTCFullYear(), y1.getUTCMonth() + 1, y1.getUTCDate(), lat, lng).includes("Holika Dahan")) fest.push("Holi");
     const info = { ...pj, month: (lm.adhik ? "Adhik " : "") + MONTHS[shown], st, fest };

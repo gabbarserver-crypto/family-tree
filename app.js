@@ -1672,36 +1672,65 @@ function calLoadHolidays(year) {
     .catch(e => { console.warn("Google holidays:", e.message); calGoogle[year] = "error"; })
     .finally(() => { if (location.hash === "#calendar") render(); });
 }
+const CAL_HI_TITHI = ["एकम्","द्वितीया","तृतीया","चतुर्थी","पंचमी","षष्ठी","सप्तमी","अष्टमी","नवमी","दशमी","एकादशी","द्वादशी","त्रयोदशी","चतुर्दशी"];
+const CAL_HI_MONTH = { Chaitra:"चैत्र", Vaishakh:"वैशाख", Jyeshtha:"ज्येष्ठ", Ashadh:"आषाढ़", Shravan:"श्रावण", Bhadrapad:"भाद्रपद", Ashwin:"आश्विन", Kartik:"कार्तिक", Margashirsha:"मार्गशीर्ष", Paush:"पौष", Magh:"माघ", Phalgun:"फाल्गुन" };
+const CAL_MONTHS_HI = ["जनवरी","फ़रवरी","मार्च","अप्रैल","मई","जून","जुलाई","अगस्त","सितंबर","अक्तूबर","नवंबर","दिसंबर"];
+const CAL_DAYS = [["रवि","SUN"],["सोम","MON"],["मंगल","TUE"],["बुध","WED"],["गुरु","THU"],["शुक्र","FRI"],["शनि","SAT"]];
+const calTithi = n => n === 15 ? "पूर्णिमा" : n === 30 ? "अमावस्या" : CAL_HI_TITHI[(n - 1) % 15];
+const calVrat = n => ({ 11:"एकादशी", 26:"एकादशी", 13:"प्रदोष व्रत", 28:"प्रदोष व्रत", 15:"पूर्णिमा", 30:"अमावस्या", 19:"संकष्टी चतुर्थी" })[n];
+const calHiMonth = m => (m.startsWith("Adhik ") ? "अधिक " : "") + CAL_HI_MONTH[m.replace("Adhik ", "")];
+function calYearHTML(y, lat, lng) {
+  const t = istNowParts();
+  return `<div class="cal-year"><h3>${y}</h3><div class="cal-months">${Array.from({ length: 12 }, (_, k) => {
+    const m = k + 1, first = new Date(Date.UTC(y, k, 1)).getUTCDay(), n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const name = new Date(Date.UTC(y, k, 1)).toLocaleString("en-IN", { month: "long", timeZone: "UTC" });
+    const days = Array.from({ length: n }, (_, i) => {
+      const iso = `${String(m).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`;
+      const red = (first + i) % 7 === 0 || ["01-26", "08-15", "10-02"].includes(iso);
+      return `<span class="${red ? "off" : ""}${t.y === y && t.m === m && t.d === i + 1 ? " today" : ""}">${i + 1}</span>`;
+    }).join("");
+    return `<button type="button" onclick="calOpenMonth(${m})"><b>${name}</b><div>${["S","M","T","W","T","F","S"].map(w => `<em>${w}</em>`).join("")}${"<span></span>".repeat(first)}${days}</div></button>`;
+  }).join("")}</div></div>`;
+}
 function calendarPage() {
   calApi ||= createCalendar({ panchangAt, sunTimes: sunTimesIST, moon: moonSiderealLongitude, sun: sunSiderealLongitude });
   if (!calState.y) { const t = istNowParts(); Object.assign(calState, { y: t.y, m: t.m, d: t.d }); }
   const { y, m, d, mode } = calState, [city, lat, lng] = horoCity(), t = istNowParts();
   calLoadHolidays(y);
-  const showP = mode !== "holiday", showH = mode !== "panchang";
-  const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(), count = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  let cells = "<span></span>".repeat(first), list = "";
-  for (let i = 1; i <= count; i++) {
-    const x = calApi.day(y, m, i, lat, lng), names = [...(showH ? x.holidays : []), ...x.fest];
-    const red = (first + i - 1) % 7 === 0 || (showH && x.holidays.length);
-    cells += `<button type="button" class="cal-day${i === d ? " sel" : ""}${red ? " off" : ""}${t.y === y && t.m === m && t.d === i ? " today" : ""}" aria-pressed="${i === d}" aria-label="${i} ${esc(names.join(", "))}" onclick="calPick(${i})"><b>${i}</b>${showP ? `<small>${x.tn === 15 ? "🌕" : x.tn === 30 ? "🌑" : (x.paksha === "Shukla" ? "S " : "K ") + ((x.tn - 1) % 15 + 1)}</small>` : ""}${names.length ? "<i></i>" : ""}</button>`;
-    if (names.length) list += `<div class="row"><span class="muted">${i}</span><span>${esc(names.join(", "))}</span></div>`;
-  }
-  const x = calApi.day(y, m, d, lat, lng), row = (a, b) => `<div class="row"><span class="muted">${a}</span><span>${esc(b)}</span></div>`;
+  const panch = mode === "all" || mode === "panchang", showH = mode !== "panchang";
   const title = new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
   const tab = (id, label) => `<button type="button" class="${mode === id ? "primary" : "secondary"}" aria-pressed="${mode === id}" onclick="calMode('${id}')">${label}</button>`;
-  return `<div class="page-head"><h2>📅 Calendar</h2><p class="muted">Panchang, tyohaar aur chhuttiyan · ${esc(city)}</p></div>
-    <div class="cal-tabs">${tab("all", "Sab")}${tab("panchang", "Panchang")}${tab("holiday", "Holiday")}</div>
-    <div class="card"><div class="cal-head"><button type="button" class="iconbtn" aria-label="Pichhla mahina" onclick="calMove(-1)">‹</button><h3>${title}</h3><button type="button" class="iconbtn" aria-label="Agla mahina" onclick="calMove(1)">›</button></div>
-      <div class="cal-grid">${["Ravi","Som","Mangal","Budh","Guru","Shukra","Shani"].map(w => `<em>${w.slice(0, 3)}</em>`).join("")}${cells}</div></div>
+  const head = `<div class="page-head"><h2>📅 Calendar</h2><p class="muted">Panchang, tyohaar aur chhuttiyan · ${esc(city)}</p></div>
+    <div class="cal-tabs">${tab("all", "Sab")}${tab("panchang", "Panchang")}${tab("holiday", "Holiday")}${tab("year", "Saal")}</div>`;
+  const nav = (step, label) => `<div class="cal-banner"><button type="button" aria-label="Pichhla" onclick="calMove(${-step})">‹</button><h3>${label}</h3><button type="button" aria-label="Agla" onclick="calMove(${step})">›</button></div>`;
+  if (mode === "year") return head + `<div class="cal-sheet plain">${nav(12, "Poora saal")}${calYearHTML(y, lat, lng)}</div>`;
+  const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(), count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let cells = "", list = "";
+  for (let i = 1; i <= count; i++) {
+    const x = calApi.day(y, m, i, lat, lng), slot = first + i - 1, vrat = panch ? calVrat(x.tn) : "";
+    const names = [...(showH ? x.holidays : []), ...x.fest];
+    const all = [...new Set([...names, ...(vrat ? [vrat] : [])])];
+    const red = slot % 7 === 0 || (showH && x.holidays.length);
+    /* weekdays are rows, weeks are columns; a sixth week wraps into the first column, as on a printed calendar */
+    cells += `<button type="button" class="cal-day${i === d ? " sel" : ""}${red ? " off" : ""}${t.y === y && t.m === m && t.d === i ? " today" : ""}" style="grid-row:${slot % 7 + 1};grid-column:${Math.floor(slot / 7) % 5 + 2}" aria-pressed="${i === d}" aria-label="${i} ${esc(all.join(", "))}" onclick="calPick(${i})">
+      ${panch ? `<small class="top">${calHiMonth(x.month)} ${x.paksha === "Shukla" ? "शुक्ल" : "कृष्ण"} ${x.tn === 30 ? 30 : (x.tn - 1) % 15 + 1}</small>` : ""}<b>${i}</b><small>${esc(all[0] || (panch ? calTithi(x.tn) : ""))}</small></button>`;
+    if (all.length) list += `<li${names.length ? ' class="fest"' : ""}><b>${i}.</b> ${esc(all.join(", "))}</li>`;
+  }
+  const labels = CAL_DAYS.map(([hi, en], k) => `<div class="cal-wd w${k}" style="grid-row:${k + 1};grid-column:1">${panch ? `<span>${hi}</span>` : ""}<em>${en}</em></div>`).join("");
+  const x = calApi.day(y, m, d, lat, lng), row = (a, b) => `<div class="row"><span class="muted">${a}</span><span>${esc(b)}</span></div>`;
+  const vs = y + (m < 4 || (m === 4 && (x.month === "Phalgun" || (x.month === "Chaitra" && x.paksha === "Krishna"))) ? 56 : 57);
+  const banner = panch ? `<div class="cal-samvat"><span>विक्रम सम्वत् ${vs}</span><span>शक सम्वत् ${vs - 135}</span></div>${nav(1, `${CAL_MONTHS_HI[m - 1]} ${y}`)}` : nav(1, title);
+  return head + `<div class="cal-sheet ${panch ? "panch" : "plain"}">${banner}<div class="cal-grid">${labels}${cells}</div>
+      <div class="cal-list"><h4>${panch ? "व्रत और त्यौहार" : "Holidays aur tyohaar"}</h4><ul>${list || "<li>Is mahine kuch nahi hai.</li>"}</ul></div></div>
     <div class="card"><h3>${d} ${title}</h3>${[...(showH ? x.holidays : []), ...x.fest].map(n => `<p><b>${esc(n)}</b></p>`).join("")}
-      ${showP ? row("Hindu mahina", x.month) + row("Tithi", `${x.paksha} ${x.tithi}`) + row("Nakshatra", x.nakshatra) + row("Yoga", x.yoga) + row("Karana", x.karana) + row("Sunrise / Sunset", `${fmtMin(x.st.rise)} / ${fmtMin(x.st.set)}`) : ""}</div>
-    <div class="card"><h3>Is mahine ke tyohaar${showH ? " aur chhuttiyan" : ""}</h3>${list || `<p class="muted">Is mahine list mein kuch nahi hai.</p>`}
-      ${showH ? `<div class="muted" style="font-size:11.5px;margin-top:8px">${calGoogle[y] === "ok" ? "Chhuttiyan: Google Calendar (Holidays in India)" : calGoogle[y] === "loading" ? "Google se chhuttiyan aa rahi hain…" : "Chhuttiyan app ki local list se"}</div>` : ""}</div>`;
+      ${panch ? row("Hindu mahina", x.month) + row("Tithi", `${x.paksha} ${x.tithi}`) + row("Nakshatra", x.nakshatra) + row("Yoga", x.yoga) + row("Karana", x.karana) + row("Sunrise / Sunset", `${fmtMin(x.st.rise)} / ${fmtMin(x.st.set)}`) : ""}</div>
+    ${showH ? `<div class="muted" style="font-size:11.5px">${calGoogle[y] === "ok" ? "Chhuttiyan: Google Calendar (Holidays in India)" : calGoogle[y] === "loading" ? "Google se chhuttiyan aa rahi hain…" : "Chhuttiyan app ki local list se"}</div>` : ""}`;
 }
+function calOpenMonth(m) { Object.assign(calState, { m, d: 1, mode: "holiday" }); render(); }
 function calPick(d) { calState.d = d; render(); }
 function calMode(mode) { calState.mode = mode; render(); }
 function calMove(step) { const t = new Date(Date.UTC(calState.y, calState.m - 1 + step, 1)); Object.assign(calState, { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: 1 }); render(); }
-Object.assign(window, { calPick, calMode, calMove });
+Object.assign(window, { calPick, calMode, calMove, calOpenMonth });
 
 function openHoroscope() {
   if (/^https:\/\//i.test(HOROSCOPE_URL)) window.open(HOROSCOPE_URL, "_blank", "noopener");

@@ -1064,14 +1064,43 @@ input[type=search]{-webkit-appearance:none;appearance:none}
 
 /* daily quote: keep the picture's space reserved while it loads (no jump) */
 .dq-card .dq-img[hidden]{display:block;visibility:hidden}
-/* Calendar */
-.cal-tabs{display:flex;gap:8px;margin-bottom:12px}
-.cal-head{display:flex;justify-content:space-between;align-items:center}
-.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
-.cal-grid em{font-style:normal;font-size:12px;opacity:.65}
-.cal-day{min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:1px solid rgba(128,128,128,.25);border-radius:10px;background:none;color:inherit;font:inherit;cursor:pointer;padding:2px}
-.cal-day small{font-size:10px;opacity:.7}
-.cal-day.off b{color:#d64545}
-.cal-day.today{border:2px solid #e0a526}
-.cal-day.sel{background:rgba(107,74,148,.22)}
-.cal-day i{width:6px;height:6px;border-radius:50%;background:#e0a526}
+/* Calendar: printed wall-calendar look, so the paper colours stay the same in dark mode */
+.cal-tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.cal-sheet{color:#16161a;border-radius:6px;padding:8px;margin-bottom:12px}
+.cal-sheet.panch{background:#80127f;border:6px double #ffd21f}
+.cal-sheet.plain{background:#fff;border:1px solid #d9d9d9}
+.cal-banner{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.cal-banner h3{margin:0;font-size:clamp(20px,5vw,34px);font-weight:800}
+.cal-banner button{border:0;background:none;color:inherit;font-size:30px;padding:0 14px;cursor:pointer}
+.panch .cal-banner{background:#13398f;color:#fff;border:3px solid #ffd21f;border-radius:10px}
+.plain .cal-banner{color:#e11d1d}
+.cal-samvat{display:flex;justify-content:space-between;gap:8px;margin-bottom:6px}
+.cal-samvat span{background:#fff6b8;border-radius:6px;padding:3px 10px;font-weight:700;font-size:13px}
+.cal-grid{display:grid;grid-template-columns:minmax(40px,.7fr) repeat(5,minmax(0,1fr));grid-template-rows:repeat(7,minmax(64px,auto));gap:4px}
+.cal-wd{display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:800;border-radius:8px}
+.cal-wd em{font-style:normal;font-size:13px}
+.panch .cal-wd{color:#fff}
+.panch .cal-wd span{font-size:18px;color:#fff200}
+.panch .w0{background:#e0121b}.panch .w1{background:#1b3fb5}.panch .w2{background:#c2187a}.panch .w3{background:#d98300}.panch .w4{background:#6a1b9a}.panch .w5{background:#1f8f3a}.panch .w6{background:#17171b}
+.plain .cal-wd{background:#fbdada}
+.plain .w0{background:#e11d1d;color:#fff}
+.cal-day{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;padding:2px;font:inherit;color:#16161a;background:#fff;border:1px solid #d4d4d4;cursor:pointer;overflow:hidden}
+.panch .cal-day{border:2px solid #ffd21f;border-radius:12px}
+.cal-day b{font-size:clamp(24px,6.5vw,46px);line-height:1.05;font-weight:800}
+.cal-day small{font-size:clamp(8px,1.8vw,12px);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.cal-day.off b,.cal-day.off small{color:#e11d1d}
+.cal-day.today{background:#fff3c4}
+.cal-day.sel{outline:3px solid #0a8f5b;outline-offset:-3px}
+.cal-list{margin-top:8px;padding:8px 12px;border-radius:8px;background:#fff9d6}
+.plain .cal-list{background:#f7f7f7}
+.cal-list h4{margin:0 0 4px;color:#b3121b}
+.cal-list ul{list-style:none;margin:0;padding:0;columns:2 160px;font-size:13px}
+.cal-list li.fest{color:#b3121b;font-weight:600}
+.cal-year h3{text-align:center;font-size:40px;margin:0 0 8px;color:#123a6b}
+.cal-months{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.cal-months button{display:block;padding:0 0 4px;background:#fff;border:1px solid #c9d4e4;border-radius:8px;overflow:hidden;color:#16161a;font:inherit;cursor:pointer;align-self:start}
+.cal-months b{display:block;background:#123a6b;color:#fff;padding:3px;text-transform:uppercase;font-size:12px}
+.cal-months div{display:grid;grid-template-columns:repeat(7,1fr);font-size:11px;padding:2px 4px}
+.cal-months em{font-style:normal;font-weight:700}
+.cal-months .off{color:#d11a1a}
+.cal-months .today{background:#ffe08a;border-radius:4px}
