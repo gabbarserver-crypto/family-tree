@@ -5825,7 +5825,7 @@ function invHeadChoices() {
   }).sort((a, b) => ((b.gender === "Male") - (a.gender === "Male")) || (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" }));
 }
 function invHeadFieldHTML() {
-  return `<div class="rel-pick-wrap"><div class="field rel-pick-field"><label for="invFamilyHeadInput">Family head</label><div class="rel-input-row"><span id="invFamilyHeadInputThumb" class="rel-thumb" hidden></span><input id="invFamilyHeadInput" autocomplete="off" placeholder="Naam type karein — male head pehle dikhte hain" oninput="invHeadResults(true)" onfocus="this.select();invHeadResults(false)" onblur="setTimeout(()=>{const m=document.getElementById('invFamilyHeadMenu');if(m)m.hidden=true},180)"></div></div><input type="hidden" id="invFamilyHead"><div id="invFamilyHeadMenu" class="rel-pick-menu" hidden></div></div><p class="muted" id="invHeadPreview"></p>`;
+  return `<div class="rel-pick-wrap"><div class="field rel-pick-field"><div class="rel-input-row"><span id="invFamilyHeadInputThumb" class="rel-thumb" hidden></span><input id="invFamilyHeadInput" aria-label="Family head" autocomplete="off" placeholder="Naam type karein — male head pehle dikhte hain" oninput="invHeadResults(true)" onfocus="this.select();invHeadResults(false)" onblur="setTimeout(()=>{const m=document.getElementById('invFamilyHeadMenu');if(m)m.hidden=true},180)"></div></div><input type="hidden" id="invFamilyHead"><div id="invFamilyHeadMenu" class="rel-pick-menu" hidden></div></div><p class="muted" id="invHeadPreview"></p>`;
 }
 function invHeadResults(typing) {
   const input = document.getElementById("invFamilyHeadInput"), menu = document.getElementById("invFamilyHeadMenu"), hid = document.getElementById("invFamilyHead");
@@ -5846,10 +5846,9 @@ function invPickHead(id) {
   hid.value = id; input.value = relPickLabel(p);
   const t = document.getElementById("invFamilyHeadInputThumb"); if (t) { t.innerHTML = avatarHTML(p, "rel-thumb-av"); t.hidden = false; }
   input.classList.add("has-thumb"); if (menu) menu.hidden = true;
-  const added = invAddedIds(), mem = invitationFamilyMembers(id).filter(x => !added.has(x.id));
-  const kids = mem.filter(x => invitationAgeGroup(x.dob) === "child").length;
   const pv = document.getElementById("invHeadPreview");
-  if (pv) pv.textContent = mem.length ? `${mem.length} add honge (${mem.length - kids} adult + ${kids} child): ${mem.map(x => x.name).join(", ")}` : "Ye family pehle se add hai.";
+  if (pv) pv.textContent = "";
+  invitationAddFamily();   // select karte hi popup
 }
 /* Friends on the guest list. A friend is not a tree member, so their account id is stored as person_id: that stops duplicates. */
 function invFriendsHTML() {
@@ -5870,20 +5869,32 @@ function invitationsPage() {
   const ev=privateInvitationEvents.find(x=>x.id===activeInvitationId)||privateInvitationEvents[0]; if(ev) activeInvitationId=ev.id;
   const guests=ev?privateInvitationGuests.filter(x=>x.invitation_id===ev.id):[];
   const counts={total:guests.length,adults:guests.filter(x=>x.age_group!=="child").length,children:guests.filter(x=>x.age_group==="child").length};
-  const events=privateInvitationEvents.map(x=>'<option value="'+esc(x.id)+'" '+(ev&&ev.id===x.id?'selected':'')+'>'+esc(x.title)+' · '+esc(x.invitation_date)+'</option>').join("");
-  const rows=guests.map(g=>'<div class="inv-guest-row"><div class="inv-guest-main"><strong>'+esc(g.guest_name)+'</strong><small>'+(friendById(g.person_id)?'Friend':g.is_family_head?'Family head':g.age_group==='child'?'Child':'Adult')+'</small><small>'+esc(g.mobile||'Mobile not added')+(g.location?' · '+esc(g.location):'')+'</small></div><div class="inv-guest-actions"><select aria-label="Invitation status" onchange="invitationSetStatus(\''+g.id+'\',this.value)">'+['pending','sent','accepted','declined'].map(s=>'<option value="'+s+'" '+(s===(g.invitation_status||'pending')?'selected':'')+'>'+({pending:'Pending',sent:'Sent',accepted:'Accepted',declined:'Declined'}[s])+'</option>').join("")+'</select><button class="ghost" onclick="invitationRemoveGuest(\''+g.id+'\')">✕</button></div></div>').join("");
-  return '<div class="page-head"><h2>✉️ Private Invitation Checklist</h2><p class="muted">Pehle relatives add karein, phir manual guests. Guest list private rahegi.</p></div>'+
-  '<div class="card inv-create"><h3>＋ Create invitation</h3><div class="inv-form-grid"><label>Event name<input id="invTitle" maxlength="120" placeholder="Family wedding"></label><label>Event date<input id="invDate" type="date"></label><label>Venue / location<input id="invVenue" maxlength="180" placeholder="Venue or city"></label></div><label>Private notes<textarea id="invNotes" rows="2" maxlength="1000"></textarea></label><button class="primary" onclick="invitationCreate()">Create checklist</button></div>'+
-  '<div class="card"><div class="inv-section-head"><h3>Your invitations</h3><button class="ghost" onclick="invitationRefresh()">↻ Refresh</button></div><select id="invEventSelect" class="inv-event-select" onchange="invitationChoose(this.value)">'+(events||'<option value="">No invitations yet</option>')+'</select>'+
-  (ev?'<div class="inv-summary"><span><b>'+counts.total+'</b><small>Total guests</small></span><span><b>'+counts.adults+'</b><small>Adults</small></span><span><b>'+counts.children+'</b><small>Children</small></span></div><p class="muted">'+esc(ev.invitation_date)+(ev.venue?' · '+esc(ev.venue):'')+'</p>'+
-  '<div class="inv-add-grid"><section><h4>👨‍👩‍👧 Add relatives first</h4>'+invHeadFieldHTML()+'<button class="secondary" onclick="invitationAddFamily()">＋ Add head & dependents</button><p class="muted">Family head, spouse aur children ek saath add honge. Duplicate skip honge.</p></section>'+
-  '<section><h4>＋ Add manually</h4><label>Guest name<input id="invGuestName" maxlength="120" placeholder="Guest full name"></label><div class="inv-form-grid"><label>Mobile<input id="invGuestMobile" type="tel" maxlength="20"></label><label>Location<input id="invGuestLocation" maxlength="160"></label></div><label>Age group<select id="invGuestAge"><option value="adult">Adult (18+)</option><option value="child">Child (under 18)</option></select></label><button class="secondary" onclick="invitationAddManual()">＋ Add guest</button></section></div>'+
+  const events=privateInvitationEvents.map(x=>'<option value="'+esc(x.id)+'" '+(ev&&ev.id===x.id?'selected':'')+'>'+esc(x.title)+' · '+esc(x.invitation_date)+(x.venue?' · '+esc(x.venue):'')+'</option>').join("");
+  const row=g=>'<div class="inv-guest-row"><div class="inv-guest-main"><strong>'+esc(g.guest_name)+'</strong><small>'+(friendById(g.person_id)?'Friend':g.is_family_head?'Family head':g.age_group==='child'?'Child':'Adult')+'</small><small>'+esc(g.mobile||'Mobile not added')+(g.location?' · '+esc(g.location):'')+'</small></div><div class="inv-guest-actions"><button class="ghost" onclick="invitationRemoveGuest(\''+g.id+'\')">✕</button></div></div>';
+  /* ek card = ek line: head ka naam + total log; tap karne par sab members */
+  const cards=new Map(); guests.forEach(g=>{const k=g.family_head_person_id||g.id;(cards.get(k)||cards.set(k,[]).get(k)).push(g);});
+  const isSent=([k,v])=>{const h=v.find(g=>g.person_id===k)||v[0];return !!h.invitation_status&&h.invitation_status!=='pending';};
+  const nSent=[...cards].filter(isSent).length, want=invOpen.filter||'all';
+  const chips=[['all','Sab',cards.size],['pending','Pending',cards.size-nSent],['sent','Sent',nSent]].map(([id,label,n])=>'<button type="button" class="'+(want===id?'primary':'secondary')+'" aria-pressed="'+(want===id)+'" onclick="invitationFilter(\''+id+'\')">'+label+' ('+n+')</button>').join('');
+  const rows=[...cards].filter(c=>want==='all'||isSent(c)===(want==='sent')).map(([k,v])=>{const head=v.find(g=>g.person_id===k)||v[0], open=invOpen['card_'+k]?' open':'';
+    const sent=head.invitation_status&&head.invitation_status!=='pending';
+    const when=sent&&head.sent_at?'<small>Sent: '+new Date(head.sent_at).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})+'</small>':'';
+    const pick='<select aria-label="Card status" onclick="event.preventDefault();event.stopPropagation()" onchange="invitationSetCardStatus(\''+esc(k)+'\',this.value)"><option value="pending">Pending</option><option value="sent"'+(sent?' selected':'')+'>Sent</option></select>';
+    return '<details class="inv-card"'+open+' ontoggle="invOpen[\'card_'+esc(k)+'\']=this.open"><summary><div><strong>'+esc(head.guest_name)+' ('+v.length+')</strong>'+when+'</div>'+pick+'</summary>'+[head,...v.filter(g=>g!==head)].map(row).join('')+'</details>';
+  }).join('');
+  return   '<div class="inv-top"><details class="card inv-create inv-fold"'+(invOpen.create?' open':'')+' ontoggle="invOpen.create=this.open"><summary>＋ Create invitation</summary><div class="inv-form-grid"><label>Event name<input id="invTitle" maxlength="120" placeholder="Family wedding"></label><label>Event date<input id="invDate" type="date"></label><label>Venue / location<input id="invVenue" maxlength="180" placeholder="Venue or city"></label></div><label>Private notes<textarea id="invNotes" rows="2" maxlength="1000"></textarea></label><button class="primary" onclick="invitationCreate()">Create checklist</button></details><button type="button" class="ghost" onclick="invitationRefresh()">↻ Refresh</button></div>'+
+  '<div class="card"><select id="invEventSelect" class="inv-event-select" onchange="invitationChoose(this.value)">'+(events||'<option value="">No invitations yet</option>')+'</select>'+
+  (ev?'<div class="inv-summary inv-summary4"><span><b>'+new Set(guests.map(g=>g.family_head_person_id||g.id)).size+'</b><small>Cards</small></span><span><b>'+counts.total+'</b><small>Total guests</small></span><span><b>'+counts.adults+'</b><small>Adults</small></span><span><b>'+counts.children+'</b><small>Children</small></span></div>'+
+  '<div class="inv-add-grid"><section><h4>👨‍👩‍👧 Add relatives first</h4>'+invHeadFieldHTML()+'</section>'+
+  '<section><details class="inv-fold"'+(invOpen.manual?' open':'')+' ontoggle="invOpen.manual=this.open"><summary>＋ Add manually</summary><label>Guest name<input id="invGuestName" maxlength="120" placeholder="Guest full name"></label><div class="inv-form-grid"><label>Mobile<input id="invGuestMobile" type="tel" maxlength="20"></label><label>Location<input id="invGuestLocation" maxlength="160"></label></div><label>Age group<select id="invGuestAge"><option value="adult">Adult (18+)</option><option value="child">Child (under 18)</option></select></label><button class="secondary" onclick="invitationAddManual()">＋ Add guest</button></details></section></div>'+
   '<div id="invFriends" style="border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px">'+invFriendsHTML()+'</div>'+
-  '<div class="inv-section-head"><h4>Guest list</h4><span class="muted"><b>'+counts.total+'</b> members · '+counts.adults+' adult + '+counts.children+' child</span></div><div class="inv-guest-list">'+(rows||'<p class="muted">Abhi koi guest add nahi hua.</p>')+'</div><button class="ghost inv-delete" onclick="invitationDelete(\''+ev.id+'\')">Delete this invitation</button>':'<p class="muted">Checklist shuru karne ke liye event create karein.</p>')+'</div>';
+  '<div class="inv-section-head"><h4>Guest list</h4></div><div class="cal-tabs">'+chips+'</div><div class="inv-guest-list">'+(rows||'<p class="muted">'+(cards.size?'Is list mein koi card nahi.':'Abhi koi guest add nahi hua.')+'</p>')+'</div><button class="ghost inv-delete" onclick="invitationDelete(\''+ev.id+'\')">Delete this invitation</button>':'<p class="muted">Checklist shuru karne ke liye event create karein.</p>')+'</div>';
 }
+const invOpen = { create: false, manual: false };   // re-render ke baad bhi khula form khula rahe
+function invitationFilter(f){invOpen.filter=f;render();}
 function invitationRefresh() { invitationLoadedTreeId = state.treeId; loadPrivateInvitations(); }
 async function loadPrivateInvitations() {
-  const host=document.querySelector(".inv-create")?.nextElementSibling; if(!host||!supabase||!currentUser||!state.treeId||invitationLoading)return;
+  const host=document.querySelector(".inv-top")?.nextElementSibling; if(!host||!supabase||!currentUser||!state.treeId||invitationLoading)return;
   invitationLoading=true;
   try {
     const {data,error}=await supabase.from("private_invitation_events").select("*").eq("tree_id",state.treeId).order("invitation_date");
@@ -5906,19 +5917,74 @@ async function invitationAddRows(rows){
   const payload=unique.map(g=>({invitation_id:activeInvitationId,tree_id:state.treeId,created_by:currentUser.id,person_id:g.person_id||null,family_head_person_id:g.family_head_person_id||null,is_family_head:!!g.is_family_head,guest_name:g.guest_name,mobile:g.mobile||null,location:g.location||null,age_group:g.age_group||"adult",invitation_status:"pending"}));
   const r=await supabase.from("private_invitation_guests").insert(payload).select();if(r.error)return toast("Guest save failed: "+r.error.message);privateInvitationGuests.push(...(r.data||[]));render();toast(payload.length+" guest add hue");
 }
-async function invitationAddFamily(){
-  const id=document.getElementById("invFamilyHead")?.value,head=personById(id);if(!head)return toast("Family head select karein");
-  await invitationAddRows(invitationFamilyMembers(id).map(p=>({person_id:p.id,family_head_person_id:id,is_family_head:p.id===id,guest_name:p.name,mobile:p.mobile,location:p.currentPlace||p.birthPlace,age_group:invitationAgeGroup(p.dob)})));
+/* Family popup: head, uske mata-pita aur bhai (wife + bache) check-box ke saath. Card = family_head_person_id. */
+function invFamilyGroups(id) {
+  const added = invAddedIds();
+  const open = p => p && !added.has(p.id) && !p.details?.deleted && p.lifeStatus !== "deceased";
+  const parents = state.people.filter(p => childrenOf(p.id).includes(id));
+  const brothers = [...new Set(parents.flatMap(p => childrenOf(p.id)))].filter(x => x !== id).map(personById).filter(p => p && p.gender === "Male");
+  const used = new Set();
+  const group = (key, title, people) => ({ key, title, people: people.filter(p => open(p) && !used.has(p.id) && used.add(p.id)) });
+  const family = pid => invitationFamilyMembers(pid);
+  return [
+    group(id, personById(id).name + " ki family", family(id)),
+    group(parents[0]?.id, "Mata-Pita", parents),
+    ...brothers.map(b => group(b.id, "Bhai: " + b.name, family(b.id)))
+  ].filter(g => g.people.length);
+}
+function invFamilyClose() { document.getElementById("invFamilyModal")?.remove(); }
+function invitationAddFamily() {
+  const id = document.getElementById("invFamilyHead")?.value;
+  if (!personById(id)) return toast("Family head select karein");
+  const groups = invFamilyGroups(id);
+  if (!groups.length) return toast("Ye family pehle se add hai");
+  invFamilyClose();
+  const el = document.createElement("div");
+  el.id = "invFamilyModal"; el.className = "modal-overlay"; el.dataset.head = id;
+  el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Family select karein");
+  el.innerHTML = `<div class="modal-card"><div class="modal-head"><h3>Family select karein</h3><button type="button" class="iconbtn" aria-label="Close" onclick="invFamilyClose()">✕</button></div>
+    <div class="modal-body" onchange="invFamilyCount()">${groups.map(g => `<fieldset class="inv-group" data-key="${esc(g.key)}"><legend>${esc(g.title)}</legend>
+      ${g.people.map(p => `<label><input type="checkbox" value="${esc(p.id)}" checked> ${esc(p.name)}${invitationAgeGroup(p.dob) === "child" ? " (bachcha)" : ""}</label>`).join("")}
+      ${g.key === id ? "" : `<select aria-label="${esc(g.title)} ka card"><option value="own"${g.title === "Mata-Pita" ? "" : " selected"}>Alag card</option><option value="same"${g.title === "Mata-Pita" ? " selected" : ""}>Isi card mein</option></select>`}</fieldset>`).join("")}
+      <p id="invFamilyTotal"></p><button type="button" class="primary" onclick="invFamilySave()">Guest list mein add karein</button></div></div>`;
+  document.body.appendChild(el);
+  invFamilyCount();
+}
+function invFamilyPicked() {
+  const el = document.getElementById("invFamilyModal"), head = el.dataset.head;
+  return [...el.querySelectorAll(".inv-group")].flatMap(g => {
+    const ids = [...g.querySelectorAll("input:checked")].map(i => i.value);
+    const key = g.querySelector("select")?.value === "own" ? g.dataset.key : head;
+    const lead = ids.includes(key) ? key : ids[0];
+    return ids.map(pid => ({ p: personById(pid), card: key === head ? head : lead }));
+  });
+}
+function invFamilyCount() {
+  const rows = invFamilyPicked(), kids = rows.filter(r => invitationAgeGroup(r.p.dob) === "child").length;
+  document.getElementById("invFamilyTotal").innerHTML = `<b>${new Set(rows.map(r => r.card)).size} card</b> dene par <b>${rows.length} log</b> aa sakte hain (${rows.length - kids} adult + ${kids} child)`;
+}
+async function invFamilySave() {
+  const rows = invFamilyPicked();
+  if (!rows.length) return toast("Kam se kam ek naam check karein");
+  invFamilyClose();
+  await invitationAddRows(rows.map(({ p, card }) => ({ person_id: p.id, family_head_person_id: card, is_family_head: p.id === card, guest_name: p.name, mobile: p.mobile, location: p.currentPlace || p.birthPlace, age_group: invitationAgeGroup(p.dob) })));
 }
 async function invitationAddManual(){
   const name=document.getElementById("invGuestName")?.value.trim();if(!name)return toast("Guest name likhein");
   await invitationAddRows([{guest_name:name,mobile:document.getElementById("invGuestMobile")?.value.trim(),location:document.getElementById("invGuestLocation")?.value.trim(),age_group:document.getElementById("invGuestAge")?.value||"adult"}]);
 }
 function invitationChoose(id){activeInvitationId=id||null;render();}
-async function invitationSetStatus(id,status){
-  if(!["pending","sent","accepted","declined"].includes(status))return;
-  const r=await supabase.from("private_invitation_guests").update({invitation_status:status}).eq("id",id);if(r.error)return toast(r.error.message);
-  const g=privateInvitationGuests.find(x=>x.id===id);if(g)g.invitation_status=status;
+async function invitationSetCardStatus(card,status){   // poore card (family) ka ek hi status
+  if(!["pending","sent"].includes(status))return;
+  const list=privateInvitationGuests.filter(g=>g.invitation_id===activeInvitationId&&(g.family_head_person_id||g.id)===card);
+  if(!list.length)return;
+  const ids=list.map(g=>g.id), patch={invitation_status:status,sent_at:status==="sent"?new Date().toISOString():null};
+  const table=()=>supabase.from("private_invitation_guests");
+  let r=await table().update(patch).in("id",ids), noDate=false;
+  if(r.error&&/sent_at/.test(r.error.message)){ noDate=true; delete patch.sent_at; r=await table().update(patch).in("id",ids); }
+  if(r.error){toast(r.error.message);return render();}
+  list.forEach(g=>Object.assign(g,patch)); render();
+  if(noDate)toast("Status save hua. Date ke liye SQL migration chalayein");
 }
 async function invitationRemoveGuest(id){
   if(!confirm("Guest remove karein?"))return;const r=await supabase.from("private_invitation_guests").delete().eq("id",id);if(r.error)return toast(r.error.message);
@@ -6652,7 +6718,7 @@ Object.assign(window, {
   toggleSidebar,
   setLoginTab, setLoginMode, submitLogin, openSetPassword, saveNewPassword, openSetUsername, saveUsername,
   enableWebPushClick, restoreDeleted,
-  relPickerResults, relChoosePerson, relPickThumb, invHeadResults, invPickHead,
+  relPickerResults, relChoosePerson, relPickThumb, invHeadResults, invPickHead, invFamilyClose, invFamilyCount, invFamilySave, invitationFilter,
   setProfilePanel, openEditLog, editlogLoad, elFilter, elReset, elTab, relBack, relZoom, relFit, setPeopleUnlinked, setPeopleAdmins, setPeopleClaimed, sortPeopleBy,
   toggleTheme,
   setHoroscope, loadHoroscope, openHoroscope, openAstroSage, loadAstroKundli, astroGeoSearch, astroGeoPick, astroGeoClear, setHoroCity, tarotDraw, wallPickMedia, wallRemoveFile, wallViewImage, wallMediaShare, wallMediaDownload, wallSaveMedia,
@@ -6676,7 +6742,7 @@ Object.assign(window, {
   assignTicket, refreshSupport, arRelTypeChanged, cityPicked, cityStateChanged,
   importGedcomPicked, exportGedcom, setPeopleSearch, clearPeopleSearch, setPeopleSort, openMoreMenu, closeMoreMenu,
   /* these were used by inline onclick/onchange but never exported, so the Branch/Chart switch, the whole Chart toolbar and the profile Privacy dropdown did nothing */
-  treeViewBack, openRelationChart, openNotifications, closeNotifications, notifAct, setEvFilter, setEvRange, openEventWish, dqAnother, dqShare, dqDownload, openPersonWall, openNewWallPost, wallToggleTagPicker, wallToggleLoc, wallLocRender, wallLocClear, wallLocGPS, wallLocSearch, wallLocPick, wallLocPaste, wallLocToggleMap, wallAddTag, wallRemoveTag, wallPost, wallReactToggle, wallReact, wallToggleComments, wallAddComment, wallDeleteComment, wallDeletePost, setTreeStyle, chartAddMenu, chartBack, chartFit, chartGoFamily, chartOpen, chartSetRoot, chartZoom, chartPanStart, chartWheel, setPrivacy, invitationCreate, invitationAddFamily, invitationAddManual, invitationChoose, invitationSetStatus, invitationRemoveGuest, invitationDelete, loadPrivateInvitations
+  treeViewBack, openRelationChart, openNotifications, closeNotifications, notifAct, setEvFilter, setEvRange, openEventWish, dqAnother, dqShare, dqDownload, openPersonWall, openNewWallPost, wallToggleTagPicker, wallToggleLoc, wallLocRender, wallLocClear, wallLocGPS, wallLocSearch, wallLocPick, wallLocPaste, wallLocToggleMap, wallAddTag, wallRemoveTag, wallPost, wallReactToggle, wallReact, wallToggleComments, wallAddComment, wallDeleteComment, wallDeletePost, setTreeStyle, chartAddMenu, chartBack, chartFit, chartGoFamily, chartOpen, chartSetRoot, chartZoom, chartPanStart, chartWheel, setPrivacy, invitationCreate, invitationAddFamily, invitationAddManual, invitationChoose, invitationSetCardStatus, invitationRemoveGuest, invitationDelete, loadPrivateInvitations
 });
 
 window.addEventListener("hashchange", render);
