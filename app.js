@@ -2386,6 +2386,34 @@ function toggleFold(id) {
   if (isFolded(id)) [id, ...spousesOf(id)].forEach(x => treeFolded.delete(x)); else treeFolded.add(id);
   refreshTreeInPlace(key, r0);
 }
+/* ---- Open a relative's family IN PLACE: the tree icon on someone whose husband/wife or children are not on screen adds
+   them below that card. The tree is not re-centred, so everybody already shown keeps the same order. ---- */
+let treeOpened = new Set();     // people whose family was opened in place
+let treeExpandable = new Set(); // people in the current view with a husband/wife or child that is not on screen
+function toggleOpen(id) {
+  const key = nodeElId(id), el = document.getElementById(key), r0 = el ? el.getBoundingClientRect() : null;
+  if (treeOpened.has(id)) treeOpened.delete(id); else { treeOpened.add(id); treeFolded.delete(id); }
+  refreshTreeInPlace(key, r0);
+}
+/* Adds the opened families to `gens` (always at the end, so the existing order does not change). */
+function applyTreeOpen(gens) {
+  const done = new Set();
+  const add = (id, g) => { if (personById(id) && !(id in gens)) gens[id] = g; };
+  let again = true;
+  while (again) {   // repeat: an opened child of an opened person appears only after the parent is processed
+    again = false;
+    treeOpened.forEach(id => {
+      if (done.has(id) || !(id in gens)) return;
+      done.add(id); again = true;
+      const g = gens[id];
+      spousesOf(id).forEach(s => add(s, g));
+      [id, ...spousesOf(id)].forEach(a => childrenOf(a).forEach(c => { add(c, g + 1); spousesOf(c).forEach(s => add(s, g + 1)); }));
+    });
+  }
+  treeExpandable = new Set(Object.keys(gens).filter(id =>
+    [...spousesOf(id), ...childrenOf(id)].some(x => personById(x) && !(x in gens))));
+  return gens;
+}
 /* Takes the hidden people out of `gens` and remembers who can be shrunk. */
 function applyTreeFold(gens, centerId) {
   const couple = coupleOf((branchView && branchView.id) || centerId);
@@ -2406,7 +2434,7 @@ function applyTreeFold(gens, centerId) {
 }
 function treeBranch() {
   const centerId = treeCenterId || me().id;
-  const gens = applyTreeFold(computeGenerations(centerId), centerId); // {personId: genIndex}
+  const gens = applyTreeFold(applyTreeOpen(computeGenerations(centerId)), centerId); // {personId: genIndex}
   const byGen = {};
   Object.entries(gens).forEach(([id, g]) => { (byGen[g] = byGen[g] || []).push(id); });
 
@@ -2582,7 +2610,10 @@ function branchNode(p, isCenter) {
   const hasOwnTree = ownTree || isBranchRoot || parentsOf(p.id).some(x => personById(x));
   // Relative with children: the same icon shrinks / expands their family. Green = open, orange = shrunk.
   const foldable = treeFoldable.has(p.id), folded = foldable && isFolded(p.id);
-  const centerBadge = foldable
+  const opened = treeOpened.has(p.id), canOpen = opened || treeExpandable.has(p.id);
+  const centerBadge = canOpen
+    ? `<button type="button" class="tree-badge right own-tree"${opened ? ' style="background:#2e9e5b;border-color:#fff"' : ""} title="${opened ? "Family band karein" : "Family yahin kholein"}" aria-expanded="${opened}" onclick="event.stopPropagation();toggleOpen('${jsq(p.id)}')"><img src="/assets/tree-icon-grey.png" alt="Tree"${opened ? ' style="filter:brightness(0) invert(1)"' : ""}></button>`
+    : foldable
     ? `<button type="button" class="tree-badge right own-tree" style="background:${folded ? "#f08a24" : "#2e9e5b"};border-color:#fff" title="${folded ? "Bachhe dikhayein" : "Bachhe chhupayein"}" aria-expanded="${!folded}" onclick="event.stopPropagation();toggleFold('${jsq(p.id)}')"><img src="/assets/tree-icon-grey.png" alt="Tree" style="filter:brightness(0) invert(1)"></button>`
     : hasOwnTree ? `<button type="button" class="tree-badge right own-tree" title="${badgeTitle}" onclick="event.stopPropagation();${badgeClick}"><img src="/assets/tree-icon-grey.png" alt="Tree"></button>` : "";
   const dodYear = p.details?.dod ? new Date(p.details.dod).getFullYear() : "";
@@ -2803,7 +2834,7 @@ function treeFit() { // whole tree visible on screen
   treeScale = Math.max(0.2, Math.min(1, (canvas.clientWidth - 48) / Math.max(stage.offsetWidth, 1)));   // Fit may go below the pinch minimum so a wide tree really fits
   syncTreeSize(); canvas.scrollLeft = 0;
 }
-function treeReset() { treeScale = 1; if (treeFolded.size) { treeFolded = new Set(); render(); requestAnimationFrame(() => { drawTreeConnectors(); centerTreeOnMe(); }); return; } syncTreeSize(); centerTreeOnMe(); }
+function treeReset() { treeScale = 1; if (treeFolded.size || treeOpened.size) { treeFolded = new Set(); treeOpened = new Set(); render(); requestAnimationFrame(() => { drawTreeConnectors(); centerTreeOnMe(); }); return; } syncTreeSize(); centerTreeOnMe(); }
 function centerTreeOnMe() {
   const canvas = document.getElementById("treeCanvas"), sizer = document.getElementById("treeSizer"), stage = document.getElementById("treeStage");
   if (!canvas || !sizer || !stage) return;
@@ -4727,7 +4758,7 @@ function openProfilePopup(id) {
       ${me() && p.id === me().id ? "" : `<button type="button" class="secondary rel-btn" onclick="openRelationChart('${esc(p.id)}')" title="Aapse kya rishta hai, chart me dekhein">${REL_ICON_SVG} Relation</button>`}
       ${canAddRelativeTo(p.id) ? `<button type="button" class="primary" onclick="openAddRelativeWizard('${esc(p.id)}')">➕ Add Relative</button>` : ""}
       <button type="button" class="ghost" onclick="openFullProfile('${esc(p.id)}')">Open full profile</button>
-      ${treeFoldable.has(p.id) ? `<button type="button" class="secondary" onclick="openFamilyOf('${esc(p.id)}')">🌳 Tree kholein</button>` : ""}
+      ${treeFoldable.has(p.id) || treeExpandable.has(p.id) || treeOpened.has(p.id) ? `<button type="button" class="secondary" onclick="openFamilyOf('${esc(p.id)}')">🌳 Tree kholein</button>` : ""}
       ${canEditPerson(p) ? `<button type="button" class="primary" onclick="openEditProfile('${esc(p.id)}', true)">✏️ Edit</button>` : ""}
     </div>`);
 }
@@ -6747,7 +6778,7 @@ Object.assign(window, {
   invite, likePost, logout, openAddRelative, openProfile, openTicket,
   phoneLogin, openPhoneLogin, closePhoneLogin, plSend, plResend, plBack, plVerify, newCaptcha, openLinkPhone, lpSend, lpVerify, useExistingLogin, forceNewPhoneProfile, pickAddRelativePhoto, publishPost, requestMerge, resolveTicket,
   reviewItem, saveAddRelative, sendReply, shareId, toast, treeFocusMe,
-  treeReset, treeZoom, treeFit, toggleTreeExpand, treeSearch, treeSearchInput, treeSearchKey, treeSearchPick, setTreeRole, toggleFold, openFamilyOf, openExternalUrl, openProfileInviteWhatsApp, closeDeleteMyProfile, confirmDeleteMyProfile,
+  treeReset, treeZoom, treeFit, toggleTreeExpand, toggleOpen, treeSearch, treeSearchInput, treeSearchKey, treeSearchPick, setTreeRole, toggleFold, openFamilyOf, openExternalUrl, openProfileInviteWhatsApp, closeDeleteMyProfile, confirmDeleteMyProfile,
   openTransferProfile, closeTransferModal, copyTransferCode, cancelTransferProfile, redeemTransferCode,
   openAddRelativeWizard, addRelativeWizardNext, addRelativeWizardGo, arPickRel, setAddRelativeMode, refreshExistingOptions, openMyProfile, saveProfileEdits, openEditProfile, closeEditProfile, openProfilePopup, openFullProfile, cancelEditProfile, deletePerson, removeLink, openDeleteMyProfile, searchRelativeByUid, linkByUniqueId, approveIncoming, rejectIncoming,
   loadMemories, addMemory, deleteMemory,
