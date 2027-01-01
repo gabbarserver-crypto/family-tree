@@ -1318,7 +1318,7 @@ function render() {
   const navPage = page === "events" ? "wall" : (page === "treeAdmins" || page === "merge" || page === "addRelative" || page === "add") ? "people" : page;   // Events is inside the Wall tab
   const flatNav = NAV.flatMap(g => g.items).filter(([id]) => id !== "add" || canEditTree()).concat(isStaff() ? adminNavItems() : []);
   app.innerHTML = `<div class="shell">
-    <header class="topbar">
+    <header class="topbar${["tree", "wall", "events", "people", "treeAdmins", "add", "addRelative", "merge", "horoscope"].includes(page) ? " tb-slim" : ""}">
       <div class="brand"><img src="/assets/logo.png" alt="FamilyTree" style="height:32px;width:32px;object-fit:contain;vertical-align:middle;margin-right:6px"><span>Family<em>Tree</em></span><small>V11</small></div>
       ${topCenterHTML(page)}
       <div class="top-actions">
@@ -2087,9 +2087,16 @@ function apkCardHTML() {
 }
 
 /* ---------------- home ---------------- */
+function todayCardHTML() {   // aaj ki tareekh, din aur tithi; tap = Calendar
+  calApi ||= createCalendar({ panchangAt, sunTimes: sunTimesIST, moon: moonSiderealLongitude, sun: sunSiderealLongitude });
+  const t = istNowParts(), [, lat, lng] = horoCity(), x = calApi.day(t.y, t.m, t.d, lat, lng);
+  const names = [...x.holidays, ...x.fest];
+  return `<button type="button" class="card today-card" onclick="go('calendar')">
+    <b>${t.d}</b><span><strong>${WEEKDAYS[t.wd]}</strong>${t.d} ${CAL_MONTHS_HI[t.m - 1]} ${t.y}<small>${calHiMonth(x.month)} ${x.paksha === "Shukla" ? "शुक्ल" : "कृष्ण"} ${calTithi(x.tn)}${names.length ? " · " + esc(names.join(", ")) : ""}</small></span></button>`;
+}
 function home() {
   const upcoming = state.events.slice(0, 2);
-  return `<div class="page-head"><h2>Family Dashboard</h2><p class="muted">Your family network, based on the logged-in account.</p></div>
+  return `${todayCardHTML()}
   <div class="grid g4">
     <div class="card stat-card"><div class="muted">People in tree</div><div class="stat">${state.people.length}</div></div>
     <div class="card stat-card"><div class="muted">Unclaimed profiles</div><div class="stat">${state.people.filter(p => p.status === "unclaimed").length}</div></div>

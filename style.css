@@ -1104,3 +1104,13 @@ input[type=search]{-webkit-appearance:none;appearance:none}
 .cal-months em{font-style:normal;font-weight:700}
 .cal-months .off{color:#d11a1a}
 .cal-months .today{background:#ffe08a;border-radius:4px}
+.today-card{display:flex;align-items:center;gap:16px;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.today-card>b{font-size:52px;line-height:1;color:#e11d1d}
+.today-card span{display:flex;flex-direction:column}
+.today-card strong{font-size:20px}
+.today-card small{opacity:.75}
+/* Phones: Tree, Members, Wall and Horoscope tabs drop the logo, theme, bell and photo (they stay on Home) */
+@media(max-width:760px){
+  .topbar.tb-slim .brand,.topbar.tb-slim .top-actions{display:none}
+  .topbar.tb-slim:not(:has(.topbar-center)){min-height:0;padding:env(safe-area-inset-top,0px) 0 0;border:0}
+}
